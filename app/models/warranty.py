@@ -26,6 +26,13 @@ class Warranty(Base, TimestampMixin):
     )
     terms: Mapped[str | None] = mapped_column(Text)
 
+    customer: Mapped["Customer"] = relationship(  # noqa: F821
+        back_populates="warranties"
+    )
+    product: Mapped["Product"] = relationship()  # noqa: F821
+    product_unit: Mapped["ProductUnit"] = relationship()  # noqa: F821
+    sale: Mapped["Sale"] = relationship()  # noqa: F821
+
     claims: Mapped[list["WarrantyClaim"]] = relationship(  # noqa: F821
         back_populates="warranty", cascade="all, delete-orphan"
     )

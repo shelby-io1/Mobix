@@ -37,6 +37,7 @@ from .base import ServiceBase
 from .customer_service import CustomerService
 from .inventory_service import InventoryService
 from .settings_service import SettingsService
+from .warranty_service import WarrantyService
 
 
 @dataclass
@@ -205,6 +206,12 @@ class SaleService(ServiceBase):
             if product.product_type == ProductType.SERIALIZED:
                 unit_id = item.unit_ids[0]
                 self._sell_units(product, item.unit_ids, sale, price)
+                for unit_id in item.unit_ids:
+                    unit = self.session.get(ProductUnit, unit_id)
+                    if unit is not None:
+                        WarrantyService(self.session, self.current_user).register_from_sale(
+                            sale, product, unit
+                        )
             else:
                 self.inventory._apply_movement(
                     product,

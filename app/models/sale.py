@@ -42,3 +42,4 @@ class Sale(Base, TimestampMixin):
     )
     returns: Mapped[list["Return"]] = relationship(back_populates="sale")  # noqa: F821
     units: Mapped[list["ProductUnit"]] = relationship(back_populates="sale")  # noqa: F821
+    warranties: Mapped[list["Warranty"]] = relationship(back_populates="sale")  # noqa: F821

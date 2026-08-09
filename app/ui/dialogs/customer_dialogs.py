@@ -134,6 +134,32 @@ class CustomerViewDialog(BaseDialog):
         self.detail_layout.addWidget(QLabel("Payment history"))
         self.detail_layout.addWidget(payments)
 
+        warranties = _make_table(["Product", "IMEI", "Start", "End", "Status"])
+        for warranty in customer.warranties:
+            unit = warranty.product_unit
+            self._append(warranties, [
+                warranty.product.name if warranty.product else "-",
+                unit.imei1 if unit else "-",
+                format_date(warranty.warranty_start),
+                format_date(warranty.warranty_end),
+                warranty.status,
+            ])
+        self.detail_layout.addWidget(QLabel("Warranties"))
+        self.detail_layout.addWidget(warranties)
+
+        repairs = _make_table(["Ticket", "Received", "Device", "IMEI", "Status", "Charge"])
+        for repair in customer.repairs:
+            self._append(repairs, [
+                repair.ticket_number,
+                format_date(repair.received_date),
+                repair.device_name,
+                repair.imei or "-",
+                repair.status.replace("_", " ").title(),
+                format_money(repair.customer_charge),
+            ])
+        self.detail_layout.addWidget(QLabel("Repair history"))
+        self.detail_layout.addWidget(repairs)
+
         self.pay_btn.setEnabled(round(summary.outstanding, 2) > 0)
         credit_balance = self.service.store_credit_balance(self.customer_id)
         self.redeem_btn.setEnabled(

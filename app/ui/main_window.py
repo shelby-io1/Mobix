@@ -28,10 +28,12 @@ from .pages.placeholder import PlaceholderPage
 from .pages.products import ProductsPage
 from .pages.pos import PosPage
 from .pages.purchases import NewPurchasePage, PurchasesHistoryPage
+from .pages.repairs import RepairsPage
 from .pages.returns import ReturnsPage
 from .pages.sales import SalesHistoryPage
 from .pages.stock import ImeiPage, MovementsPage, StockPage
 from .pages.suppliers import SuppliersPage
+from .pages.warranties import WarrantiesPage
 
 
 class MainWindow(QMainWindow):
@@ -112,6 +114,10 @@ class MainWindow(QMainWindow):
                 page = CreditPage()
             elif key == "returns":
                 page = ReturnsPage()
+            elif key == "repairs":
+                page = RepairsPage()
+            elif key == "warranty":
+                page = WarrantiesPage()
             else:
                 page = PlaceholderPage(key, label)
             self.stack.addWidget(page)

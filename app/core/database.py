@@ -11,6 +11,7 @@ from contextlib import contextmanager
 from sqlalchemy import create_engine, event
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session, sessionmaker
+from sqlalchemy.pool import NullPool
 
 from ..models.base import Base
 from .config import database_url
@@ -29,6 +30,10 @@ def get_engine() -> Engine:
             database_url(),
             connect_args={"check_same_thread": False},
             future=True,
+            # Desktop app: every session uses its own SQLite connection.
+            # A capped pool (default 15) would be exhausted once enough
+            # long-lived page sessions each hold an open connection.
+            poolclass=NullPool,
         )
 
         @event.listens_for(_engine, "connect")

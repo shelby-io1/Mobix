@@ -67,3 +67,29 @@ def _customer_store_credit(conn) -> None:
                 "NOT NULL DEFAULT 0"
             )
         )
+
+
+@register(3)
+def _repair_profit_columns(conn) -> None:
+    """Add other-cost and profit columns to repairs (phase 9).
+
+    Idempotent: fresh databases get the columns from ``create_all``.
+    """
+    columns = [
+        row[1]
+        for row in conn.execute(text("PRAGMA table_info(repairs)")).fetchall()
+    ]
+    if "other_costs" not in columns:
+        conn.execute(
+            text(
+                "ALTER TABLE repairs ADD COLUMN other_costs NUMERIC(14, 2) "
+                "NOT NULL DEFAULT 0"
+            )
+        )
+    if "profit" not in columns:
+        conn.execute(
+            text(
+                "ALTER TABLE repairs ADD COLUMN profit NUMERIC(14, 2) "
+                "NOT NULL DEFAULT 0"
+            )
+        )

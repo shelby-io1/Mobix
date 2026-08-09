@@ -29,3 +29,6 @@ class Customer(Base, ActiveMixin, TimestampMixin):
     payments: Mapped[list["Payment"]] = relationship(back_populates="customer")  # noqa: F821
     returns: Mapped[list["Return"]] = relationship(back_populates="customer")  # noqa: F821
     repairs: Mapped[list["Repair"]] = relationship(back_populates="customer")  # noqa: F821
+    warranties: Mapped[list["Warranty"]] = relationship(  # noqa: F821
+        back_populates="customer"
+    )

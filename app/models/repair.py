@@ -28,6 +28,8 @@ class Repair(Base, TimestampMixin):
     final_cost: Mapped[float] = mapped_column(Numeric(14, 2), default=0, nullable=False)
     parts_cost: Mapped[float] = mapped_column(Numeric(14, 2), default=0, nullable=False)
     customer_charge: Mapped[float] = mapped_column(Numeric(14, 2), default=0, nullable=False)
+    other_costs: Mapped[float] = mapped_column(Numeric(14, 2), default=0, nullable=False)
+    profit: Mapped[float] = mapped_column(Numeric(14, 2), default=0, nullable=False)
     status: Mapped[RepairStatus] = mapped_column(
         String(24), nullable=False, default=RepairStatus.RECEIVED, index=True
     )
@@ -60,3 +62,4 @@ class RepairPart(Base):
     line_total: Mapped[float] = mapped_column(Numeric(14, 2), nullable=False)
 
     repair: Mapped[Repair] = relationship(back_populates="parts")
+    product: Mapped["Product"] = relationship()  # noqa: F821
