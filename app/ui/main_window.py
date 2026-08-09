@@ -24,7 +24,9 @@ from .components.topbar import TopBar
 from .pages.dashboard import DashboardPage
 from .pages.placeholder import PlaceholderPage
 from .pages.products import ProductsPage
+from .pages.pos import PosPage
 from .pages.purchases import NewPurchasePage, PurchasesHistoryPage
+from .pages.sales import SalesHistoryPage
 from .pages.stock import ImeiPage, MovementsPage, StockPage
 from .pages.suppliers import SuppliersPage
 
@@ -85,6 +87,10 @@ class MainWindow(QMainWindow):
                 page: QWidget = DashboardPage()
             elif key == "products":
                 page = ProductsPage()
+            elif key == "pos":
+                page = PosPage()
+            elif key == "sales_history":
+                page = SalesHistoryPage()
             elif key == "stock":
                 page = StockPage()
             elif key == "imei":

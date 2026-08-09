@@ -29,10 +29,11 @@ class Paths:
         self.logs_dir = base_dir / "logs"
         self.assets_dir = base_dir / "assets"
         self.backups_dir = self.data_dir / "backups"
+        self.invoices_dir = self.data_dir / "invoices"
         self.reports_dir = base_dir / "reports"
         self.exports_dir = base_dir / "exports"
         self.database_file = self.data_dir / "mobix.db"
-        for folder in (self.data_dir, self.logs_dir, self.backups_dir, self.reports_dir, self.exports_dir):
+        for folder in (self.data_dir, self.logs_dir, self.backups_dir, self.invoices_dir, self.reports_dir, self.exports_dir):
             folder.mkdir(parents=True, exist_ok=True)
 
 

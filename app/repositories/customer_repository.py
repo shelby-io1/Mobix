@@ -12,6 +12,11 @@ from .base import BaseRepository
 class CustomerRepository(BaseRepository[Customer]):
     model = Customer
 
+    def get_by_code(self, code: str) -> Customer | None:
+        return self.session.scalar(
+            select(Customer).where(Customer.customer_code == code.strip())
+        )
+
     def search(self, term: str, limit: int = 50) -> list[Customer]:
         term = term.strip()
         stmt = (

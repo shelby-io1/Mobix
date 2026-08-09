@@ -122,6 +122,32 @@ class InventoryService(ServiceBase):
         return list(self.session.scalars(stmt.limit(limit)).all())
 
     # ---- Write side (internal helpers used by other services) ----
+    def movement(
+        self,
+        product: Product,
+        quantity_delta: int,
+        movement_type: MovementType,
+        reference: str | None = None,
+        reason: str | None = None,
+        user_id: int | None = None,
+    ) -> InventoryMovement:
+        """Log a stock movement WITHOUT touching the Inventory row.
+
+        Used for serialized products whose stock is derived from IN_STOCK
+        units (unit status changes are recorded by their owning service).
+        """
+        record = InventoryMovement(
+            product_id=product.id,
+            movement_type=movement_type,
+            quantity=quantity_delta,
+            reference=reference,
+            reason=reason,
+            user_id=user_id,
+        )
+        self.session.add(record)
+        self.session.flush()
+        return record
+
     def _apply_movement(
         self,
         product: Product,
