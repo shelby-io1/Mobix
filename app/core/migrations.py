@@ -47,3 +47,23 @@ def run_migrations(engine: Engine) -> None:
 def _initial(conn) -> None:
     # Nothing to do: the initial schema is created by Base.metadata.create_all().
     pass
+
+
+@register(2)
+def _customer_store_credit(conn) -> None:
+    """Add the store-credit balance column to customers (phase 8).
+
+    Fresh databases already have the column via ``create_all``; this
+    migration only patches older databases that predate the model change.
+    """
+    columns = [
+        row[1]
+        for row in conn.execute(text("PRAGMA table_info(customers)")).fetchall()
+    ]
+    if "store_credit" not in columns:
+        conn.execute(
+            text(
+                "ALTER TABLE customers ADD COLUMN store_credit NUMERIC(14, 2) "
+                "NOT NULL DEFAULT 0"
+            )
+        )

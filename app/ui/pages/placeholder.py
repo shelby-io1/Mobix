@@ -11,7 +11,6 @@ from .base import BasePage
 PHASE_MAP: dict[str, str] = {
     "pos": "Phase 6",
     "sales_history": "Phase 6",
-    "returns": "Phase 8",
     "products": "Phase 3",
     "stock": "Phase 4",
     "imei": "Phase 4",

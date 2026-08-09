@@ -54,10 +54,13 @@ class CreditPage(BasePage):
         header = QHBoxLayout()
         self.total_label = QLabel()
         self.total_label.setObjectName("pageTitle")
+        self.redeem_btn = QPushButton("Redeem store credit")
+        self.redeem_btn.clicked.connect(self._redeem_store_credit)
         self.pay_btn = QPushButton("Receive payment")
         self.pay_btn.setProperty("class", "primary")
         self.pay_btn.clicked.connect(self._receive_payment)
         header.addWidget(self.total_label, 1)
+        header.addWidget(self.redeem_btn)
         header.addWidget(self.pay_btn)
         self.content_layout.addLayout(header)
 
@@ -67,7 +70,7 @@ class CreditPage(BasePage):
         self.content_layout.addWidget(self.search_edit)
 
         self.table = _make_table(
-            ["Customer", "Phone", "Outstanding", "Credit limit", "Over limit"]
+            ["Customer", "Phone", "Outstanding", "Credit limit", "Store credit", "Over limit"]
         )
         self.table.doubleClicked.connect(lambda _: self._receive_payment())
         self.content_layout.addWidget(self.table, 1)
@@ -94,8 +97,9 @@ class CreditPage(BasePage):
             self.table.setItem(row, 1, _cell(customer.phone or "-"))
             self.table.setItem(row, 2, _cell(format_money(outstanding)))
             self.table.setItem(row, 3, _cell(format_money(limit)))
+            self.table.setItem(row, 4, _cell(format_money(service.store_credit_balance(customer.id))))
             over = outstanding > limit > 0
-            self.table.setItem(row, 4, _cell("Yes" if over else "-"))
+            self.table.setItem(row, 5, _cell("Yes" if over else "-"))
             self.table.item(row, 0).setData(Qt.ItemDataRole.UserRole, customer.id)
 
         self.total_label.setText(f"Total receivables: <b>{format_money(service.total_receivables())}</b>")
@@ -157,6 +161,36 @@ class CreditPage(BasePage):
             )
         except MobixError as exc:
             show_error(self, "Payment failed", str(exc))
+
+    def _redeem_store_credit(self) -> None:
+        customer_id = self._selected_id()
+        if customer_id is None:
+            show_info(self, "Select customer", "Select a customer to redeem store credit for.")
+            return
+        service = CustomerService(self.session)
+        customer = service.get(customer_id)
+        credit = service.store_credit_balance(customer_id)
+        outstanding = service.outstanding(customer_id)
+        if credit <= 0 or outstanding <= 0:
+            show_info(
+                self,
+                "Nothing to redeem",
+                "This customer has no store credit or no outstanding balance.",
+            )
+            return
+        dialog = PaymentDialog(
+            self,
+            max_amount=min(credit, outstanding),
+            title=f"Redeem store credit — {customer.name}",
+        )
+        if not dialog.exec():
+            return
+        try:
+            service.redeem_store_credit(customer_id, dialog.amount)
+            self.session.commit()
+            self._reload()
+        except MobixError as exc:
+            show_error(self, "Redemption failed", str(exc))
 
     def on_show(self) -> None:
         self._reload()

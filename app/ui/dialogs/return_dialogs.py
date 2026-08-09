@@ -1,0 +1,442 @@
+"""Dialogs for returns: new return/exchange and return details."""
+
+from __future__ import annotations
+
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import (
+    QComboBox,
+    QDoubleSpinBox,
+    QFormLayout,
+    QHBoxLayout,
+    QHeaderView,
+    QLabel,
+    QPushButton,
+    QSpinBox,
+    QTableWidget,
+    QTableWidgetItem,
+    QVBoxLayout,
+    QWidget,
+)
+
+from ...core.database import create_session
+from ...core.exceptions import MobixError
+from ...models.enums import PaymentMethod, ProductType, RefundType, SaleStatus
+from ...services.product_service import ProductService
+from ...services.return_service import (
+    ExchangeItemData,
+    ReturnData,
+    ReturnItemData,
+    ReturnService,
+)
+from ...services.sale_service import SaleService
+from ...utils.formatters import format_money
+from .base import BaseDialog, show_error, show_info
+from .purchase_dialogs import _make_table
+from .sale_dialogs import UnitSelectionDialog
+
+
+class ReturnDialog(BaseDialog):
+    """Create a return (cash / store credit) or an exchange."""
+
+    def __init__(self, parent=None):
+        super().__init__("New Return", parent, ok_text="Process return", minimum_width=760)
+        self.session = create_session()
+        self.service = ReturnService(self.session)
+        self.sales = SaleService(self.session)
+        self.return_data: ReturnData | None = None
+        self.exchange_items: list[ExchangeItemData] = []
+
+        # Sale selection.
+        form = QFormLayout()
+        form.setSpacing(10)
+        self.sale_combo = QComboBox()
+        self.sale_combo.currentIndexChanged.connect(self._load_sale)
+        form.addRow("Sale", self.sale_combo)
+        self.content_layout.addLayout(form)
+
+        self.items_table = _make_table(["Product", "IMEI", "Sold", "Remaining", "Return qty"])
+        self.items_table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
+        self.content_layout.addWidget(self.items_table)
+
+        # Refund type.
+        refund_form = QFormLayout()
+        refund_form.setSpacing(10)
+        self.refund_combo = QComboBox()
+        self.refund_combo.addItem("Cash refund", RefundType.CASH)
+        self.refund_combo.addItem("Store credit", RefundType.STORE_CREDIT)
+        self.refund_combo.addItem("Exchange", RefundType.EXCHANGE)
+        self.refund_combo.currentIndexChanged.connect(self._sync_refund_ui)
+        self.refund_amount_spin = QDoubleSpinBox()
+        self.refund_amount_spin.setRange(0, 1_000_000_000)
+        self.refund_amount_spin.setDecimals(2)
+        self.store_credit_spin = QDoubleSpinBox()
+        self.store_credit_spin.setRange(0, 1_000_000_000)
+        self.store_credit_spin.setDecimals(2)
+        refund_form.addRow("Refund", self.refund_combo)
+        refund_form.addRow("Cash refund", self.refund_amount_spin)
+        refund_form.addRow("Store credit", self.store_credit_spin)
+        self.content_layout.addLayout(refund_form)
+
+        # Exchange panel (shown when refund type is Exchange).
+        self.exchange_panel = QWidget()
+        exchange_layout = QVBoxLayout(self.exchange_panel)
+        exchange_layout.setContentsMargins(0, 0, 0, 0)
+        exchange_layout.setSpacing(8)
+        self.content_layout.addWidget(self.exchange_panel)
+
+        row = QHBoxLayout()
+        self.exchange_product_combo = QComboBox()
+        self.exchange_product_combo.currentIndexChanged.connect(self._on_exchange_product)
+        self.exchange_qty = QSpinBox()
+        self.exchange_qty.setRange(1, 1000)
+        self.exchange_price = QDoubleSpinBox()
+        self.exchange_price.setRange(0, 1_000_000_000)
+        self.exchange_price.setDecimals(2)
+        self.exchange_units_btn = QPushButton("Select units")
+        self.exchange_units_btn.setEnabled(False)
+        self.exchange_units_btn.clicked.connect(self._select_exchange_units)
+        self.exchange_add_btn = QPushButton("Add item")
+        self.exchange_add_btn.setProperty("class", "primary")
+        self.exchange_add_btn.clicked.connect(self._add_exchange_item)
+        row.addWidget(QLabel("Product"))
+        row.addWidget(self.exchange_product_combo, 1)
+        row.addWidget(QLabel("Qty"))
+        row.addWidget(self.exchange_qty)
+        row.addWidget(QLabel("Price"))
+        row.addWidget(self.exchange_price)
+        row.addWidget(self.exchange_units_btn)
+        row.addWidget(self.exchange_add_btn)
+        exchange_layout.addLayout(row)
+
+        self.payment_method_combo = QComboBox()
+        for method in PaymentMethod:
+            if method in (PaymentMethod.CREDIT, PaymentMethod.STORE_CREDIT):
+                continue
+            self.payment_method_combo.addItem(method.value.replace("_", " ").title(), method)
+        pay_row = QHBoxLayout()
+        pay_row.addWidget(QLabel("Extra payment method"))
+        pay_row.addWidget(self.payment_method_combo)
+        pay_row.addStretch(1)
+        exchange_layout.addLayout(pay_row)
+
+        self.exchange_table = _make_table(["Product", "IMEI", "Qty", "Price", "Total", ""])
+        self.exchange_table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
+        exchange_layout.addWidget(self.exchange_table)
+
+        self.difference_label = QLabel()
+        exchange_layout.addWidget(self.difference_label)
+        self.exchange_panel.hide()
+
+        self.summary_label = QLabel()
+        self.content_layout.addWidget(self.summary_label)
+
+        self._load_products()
+        self._load_sales()
+
+    # ---- Initialization ----
+    def _load_products(self) -> None:
+        self.exchange_products = ProductService(self.session).list_filtered(limit=1000)
+        self.exchange_product_combo.blockSignals(True)
+        for product in self.exchange_products:
+            self.exchange_product_combo.addItem(
+                f"{product.name} ({product.sku})", product.id
+            )
+        self.exchange_product_combo.blockSignals(False)
+        if self.exchange_products:
+            self._on_exchange_product()
+
+    def _load_sales(self) -> None:
+        self.sale_combo.blockSignals(True)
+        self.sale_combo.clear()
+        self.sale_combo.addItem("Select a sale...", None)
+        for sale in self.sales.list_sales(limit=1000):
+            if sale.status == SaleStatus.VOIDED:
+                continue
+            if not self.service.returnable_items(sale.id):
+                continue
+            customer = sale.customer.name if sale.customer else "Walk-in"
+            self.sale_combo.addItem(
+                f"{sale.invoice_number} — {customer} ({format_money(sale.total)})", sale.id
+            )
+        self.sale_combo.blockSignals(False)
+        self._load_sale()
+
+    def _load_sale(self) -> None:
+        sale_id = self.sale_combo.currentData()
+        self.items_table.setRowCount(0)
+        self.refund_amount_spin.setValue(0)
+        self.store_credit_spin.setValue(0)
+        if sale_id is None:
+            self.summary_label.setText("")
+            return
+        self.current_sale = self.sales.get_sale(sale_id)
+        self.sale_paid = float(self.current_sale.paid or 0)
+        self.row_items: list[tuple[int, int, int, float]] = []  # (sale_item_id, max, unit_id, unit_value)
+        for sale_item, remaining, product, unit in self.service.returnable_items(sale_id):
+            row = self.items_table.rowCount()
+            self.items_table.insertRow(row)
+            imei = unit.imei1 if unit is not None else "-"
+            name = product.name if product else f"Product #{sale_item.product_id}"
+            unit_value = round(float(sale_item.line_total) / sale_item.quantity, 2)
+            self.items_table.setItem(row, 0, _cell(name))
+            self.items_table.setItem(row, 1, _cell(imei))
+            self.items_table.setItem(row, 2, _cell(str(sale_item.quantity)))
+            self.items_table.setItem(row, 3, _cell(str(remaining)))
+            spin = QSpinBox()
+            spin.setRange(0, remaining)
+            spin.setValue(remaining)
+            spin.valueChanged.connect(lambda _: self._update_summary())
+            self.items_table.setCellWidget(row, 4, spin)
+            self.items_table.item(row, 0).setData(Qt.ItemDataRole.UserRole, sale_item.id)
+            self.items_table.item(row, 0).setData(Qt.ItemDataRole.UserRole + 1, unit.id if unit else None)
+            self.items_table.item(row, 0).setData(Qt.ItemDataRole.UserRole + 2, unit_value)
+            self.row_items.append((sale_item.id, remaining, unit.id if unit else None, unit_value))
+        self._update_summary()
+
+    # ---- Exchange helpers ----
+    def _on_exchange_product(self) -> None:
+        product_id = self.exchange_product_combo.currentData()
+        product = next((p for p in self.exchange_products if p.id == product_id), None)
+        if product is None:
+            return
+        self.exchange_price.setValue(float(product.selling_price or 0))
+        serialized = product.product_type == ProductType.SERIALIZED
+        self.exchange_units_btn.setEnabled(serialized)
+        if not serialized:
+            self.exchange_units_btn.setText("Select units")
+            self._selected_exchange_units = []
+        self._selected_exchange_units = getattr(self, "_selected_exchange_units", [])
+        if not serialized:
+            self._selected_exchange_units = []
+
+    def _select_exchange_units(self) -> None:
+        product_id = self.exchange_product_combo.currentData()
+        product = next((p for p in self.exchange_products if p.id == product_id), None)
+        if product is None:
+            return
+        dialog = UnitSelectionDialog(self, product.id, product.name)
+        if not dialog.exec():
+            return
+        self._selected_exchange_units = dialog.selected_ids
+        self.exchange_qty.setValue(len(dialog.selected_ids))
+        self.exchange_units_btn.setText(f"{len(dialog.selected_ids)} unit(s) selected")
+
+    def _add_exchange_item(self) -> None:
+        product_id = self.exchange_product_combo.currentData()
+        if product_id is None:
+            return
+        product = next((p for p in self.exchange_products if p.id == product_id), None)
+        quantity = self.exchange_qty.value()
+        price = self.exchange_price.value()
+        units = list(getattr(self, "_selected_exchange_units", []))
+        if product.product_type == ProductType.SERIALIZED and len(units) != quantity:
+            show_info(self, "Units needed", "Select the serialized unit(s) for the exchange item.")
+            return
+        self.exchange_items.append(
+            ExchangeItemData(
+                product_id=product_id,
+                quantity=quantity,
+                unit_ids=units,
+                selling_price=price,
+            )
+        )
+        imei = "-"
+        if units:
+            from ...models.product_unit import ProductUnit
+            unit = self.session.get(ProductUnit, units[0])
+            imei = unit.imei1 if unit and unit.imei1 else "-"
+        row = self.exchange_table.rowCount()
+        self.exchange_table.insertRow(row)
+        self.exchange_table.setItem(row, 0, _cell(product.name))
+        self.exchange_table.setItem(row, 1, _cell(imei))
+        self.exchange_table.setItem(row, 2, _cell(str(quantity)))
+        self.exchange_table.setItem(row, 3, _cell(format_money(price)))
+        self.exchange_table.setItem(row, 4, _cell(format_money(quantity * price)))
+        remove_btn = QPushButton("Remove")
+        remove_btn.clicked.connect(lambda _, r=row: self._remove_exchange_item(r))
+        self.exchange_table.setCellWidget(row, 5, remove_btn)
+        self._update_summary()
+
+    def _remove_exchange_item(self, row: int) -> None:
+        self.exchange_items.pop(row)
+        self.exchange_table.removeRow(row)
+        self._update_summary()
+
+    # ---- Summary / refund sync ----
+    def _return_value(self) -> float:
+        total = 0.0
+        for row in range(self.items_table.rowCount()):
+            spin = self.items_table.cellWidget(row, 4)
+            item = self.items_table.item(row, 0)
+            if spin is None or item is None:
+                continue
+            unit_value = item.data(Qt.ItemDataRole.UserRole + 2) or 0
+            total += spin.value() * float(unit_value)
+        return round(total, 2)
+
+    def _exchange_value(self) -> float:
+        return round(sum(i.quantity * (i.selling_price or 0) for i in self.exchange_items), 2)
+
+    def _sync_refund_ui(self) -> None:
+        refund_type = self.refund_combo.currentData()
+        is_cash = refund_type == RefundType.CASH
+        is_credit = refund_type == RefundType.STORE_CREDIT
+        is_exchange = refund_type == RefundType.EXCHANGE
+        self.refund_amount_spin.setEnabled(is_cash)
+        self.store_credit_spin.setEnabled(is_credit)
+        self.exchange_panel.setVisible(is_exchange)
+        self._update_summary()
+
+    def _update_summary(self) -> None:
+        value = self._return_value()
+        refund_type = self.refund_combo.currentData()
+        refund_cap = min(value, self.sale_paid) if hasattr(self, "sale_paid") else value
+        if refund_type == RefundType.CASH:
+            if self.refund_amount_spin.value() != refund_cap:
+                self.refund_amount_spin.setRange(0, max(refund_cap, 0.01))
+                self.refund_amount_spin.setValue(refund_cap)
+            self.summary_label.setText(
+                f"Return value: <b>{format_money(value)}</b> &nbsp; "
+                f"Refundable (max): <b>{format_money(refund_cap)}</b>"
+            )
+        elif refund_type == RefundType.STORE_CREDIT:
+            if self.store_credit_spin.value() != value:
+                self.store_credit_spin.setRange(0, max(value, 0.01))
+                self.store_credit_spin.setValue(value)
+            self.summary_label.setText(
+                f"Return value: <b>{format_money(value)}</b> &nbsp; "
+                f"Store credit: <b>{format_money(value)}</b>"
+            )
+        else:
+            new_value = self._exchange_value()
+            difference = round(new_value - value, 2)
+            self.difference_label.setText(
+                f"Return value: <b>{format_money(value)}</b> &nbsp; "
+                f"Exchange value: <b>{format_money(new_value)}</b> &nbsp; "
+                f"Difference: <b>{format_money(difference)}</b>"
+            )
+            self.summary_label.setText("Exchange: the returned value offsets the replacement item.")
+
+    # ---- Accept ----
+    def ok(self) -> bool:
+        items: list[ReturnItemData] = []
+        for row in range(self.items_table.rowCount()):
+            spin = self.items_table.cellWidget(row, 4)
+            item = self.items_table.item(row, 0)
+            if spin is None or item is None:
+                continue
+            quantity = spin.value()
+            if quantity <= 0:
+                continue
+            items.append(
+                ReturnItemData(
+                    sale_item_id=item.data(Qt.ItemDataRole.UserRole),
+                    quantity=quantity,
+                    product_unit_id=item.data(Qt.ItemDataRole.UserRole + 1),
+                )
+            )
+        if not items:
+            show_info(self, "No items", "Enter at least one item to return.")
+            return False
+
+        refund_type = self.refund_combo.currentData()
+        is_exchange = refund_type == RefundType.EXCHANGE
+        refund_amount = round(self.refund_amount_spin.value(), 2)
+        store_credit = round(self.store_credit_spin.value(), 2)
+
+        if refund_type == RefundType.CASH and refund_amount <= 0:
+            show_info(self, "Refund required", "Enter the cash refund amount.")
+            return False
+        if refund_type == RefundType.STORE_CREDIT and store_credit <= 0:
+            show_info(self, "Credit required", "Enter the store credit amount.")
+            return False
+        if is_exchange and not self.exchange_items:
+            show_info(self, "Exchange items", "Add at least one exchange item.")
+            return False
+
+        self.return_data = ReturnData(
+            sale_id=self.sale_combo.currentData(),
+            items=items,
+            refund_type=refund_type,
+            refund_amount=refund_amount,
+            store_credit=store_credit,
+            is_exchange=is_exchange,
+            exchange_items=list(self.exchange_items),
+            extra_payment_method=self.payment_method_combo.currentData(),
+        )
+        return True
+
+    def closeEvent(self, event):  # noqa: N802
+        self.session.close()
+        super().closeEvent(event)
+
+
+class ReturnViewDialog(BaseDialog):
+    def __init__(self, parent: QWidget | None, return_id: int):
+        super().__init__("Return Details", parent, ok_text="Close", minimum_width=760)
+        self.return_id = return_id
+        self.session = create_session()
+        self.service = ReturnService(self.session)
+        ret = self.service.get_return(return_id)
+        self.heading.setText(f"Return {ret.return_number}")
+
+        customer = ret.customer.name if ret.customer else "Walk-in"
+        sale_number = ret.sale.invoice_number if ret.sale else "-"
+        info = QLabel(
+            f"<b>{customer}</b> &middot; {ret.return_date.strftime('%d %b %Y %H:%M')} "
+            f"&middot; Sale {sale_number} &middot; {RefundType(ret.refund_type).value.replace('_', ' ').title()}"
+        )
+        self.content_layout.addWidget(info)
+
+        items = _make_table(["Product", "IMEI", "Qty", "Amount"])
+        from ...models.product import Product
+        from ...models.product_unit import ProductUnit
+        for item in ret.items:
+            product = self.session.get(Product, item.product_id) if item.product_id else None
+            unit = self.session.get(ProductUnit, item.product_unit_id) if item.product_unit_id else None
+            imei = unit.imei1 if unit and unit.imei1 else "-"
+            items_row = items.rowCount()
+            items.insertRow(items_row)
+            for col, value in enumerate([
+                product.name if product else f"Product #{item.product_id}",
+                imei,
+                str(item.quantity),
+                format_money(item.amount),
+            ]):
+                cell = QTableWidgetItem(value)
+                cell.setTextAlignment(Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft)
+                items.setItem(items_row, col, cell)
+        self.content_layout.addWidget(items)
+
+        summary = QLabel(
+            f"Refund amount: <b>{format_money(ret.refund_amount)}</b> &nbsp; "
+            f"Store credit: <b>{format_money(ret.store_credit)}</b>"
+        )
+        self.content_layout.addWidget(summary)
+
+        if ret.exchange is not None:
+            exchange = ret.exchange
+            old_name = "-"
+            new_name = "-"
+            if exchange.old_product_id:
+                old_product = self.session.get(Product, exchange.old_product_id)
+                old_name = old_product.name if old_product else "-"
+            if exchange.new_product_id:
+                new_product = self.session.get(Product, exchange.new_product_id)
+                new_name = new_product.name if new_product else "-"
+            exchange_info = QLabel(
+                f"Exchange: {old_name} ({format_money(exchange.old_value)}) "
+                f"&rarr; {new_name} ({format_money(exchange.new_value)}) "
+                f"&nbsp; Difference: <b>{format_money(exchange.difference)}</b>"
+            )
+            self.content_layout.addWidget(exchange_info)
+
+    def closeEvent(self, event):  # noqa: N802
+        self.session.close()
+        super().closeEvent(event)
+
+
+def _cell(text: str) -> QTableWidgetItem:
+    item = QTableWidgetItem(text)
+    item.setTextAlignment(Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft)
+    return item

@@ -87,6 +87,8 @@ class PaymentDialog(BaseDialog):
         self.amount_spin.setValue(max_amount)
         self.method_combo = QComboBox()
         for method in PaymentMethod:
+            if method == PaymentMethod.STORE_CREDIT:
+                continue
             self.method_combo.addItem(method.value.replace("_", " ").title(), method)
         self.reference_edit = QLineEdit()
         self.reference_edit.setPlaceholderText("e.g. Cheque #, transfer ID")

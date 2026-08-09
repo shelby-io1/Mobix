@@ -85,7 +85,10 @@ class CustomerViewDialog(BaseDialog):
         self.pay_btn = QPushButton("Receive payment")
         self.pay_btn.setProperty("class", "primary")
         self.pay_btn.clicked.connect(self._receive_payment)
+        self.redeem_btn = QPushButton("Redeem store credit")
+        self.redeem_btn.clicked.connect(self._redeem_store_credit)
         buttons.addWidget(self.pay_btn)
+        buttons.addWidget(self.redeem_btn)
         buttons.addStretch(1)
         self.detail_layout.addLayout(buttons)
 
@@ -101,7 +104,8 @@ class CustomerViewDialog(BaseDialog):
             f"Paid: <b>{format_money(summary.total_paid)}</b> &nbsp; "
             f"Outstanding: <b>{format_money(summary.outstanding)}</b> &nbsp; "
             f"Invoices: {summary.purchase_count} &nbsp; "
-            f"Credit limit: {format_money(customer.credit_limit)}"
+            f"Credit limit: {format_money(customer.credit_limit)} &nbsp; "
+            f"Store credit: <b>{format_money(self.service.store_credit_balance(self.customer_id))}</b>"
         )
         self.detail_layout.addWidget(totals)
 
@@ -131,6 +135,10 @@ class CustomerViewDialog(BaseDialog):
         self.detail_layout.addWidget(payments)
 
         self.pay_btn.setEnabled(round(summary.outstanding, 2) > 0)
+        credit_balance = self.service.store_credit_balance(self.customer_id)
+        self.redeem_btn.setEnabled(
+            round(credit_balance, 2) > 0 and round(summary.outstanding, 2) > 0
+        )
 
     def _append(self, table: QTableWidget, values: list[str]) -> None:
         row = table.rowCount()
@@ -165,6 +173,39 @@ class CustomerViewDialog(BaseDialog):
             )
         except MobixError as exc:
             show_error(self, "Payment failed", str(exc))
+
+    def _redeem_store_credit(self) -> None:
+        customer = self.service.get(self.customer_id)
+        credit = self.service.store_credit_balance(self.customer_id)
+        outstanding = self.service.outstanding(self.customer_id)
+        if credit <= 0 or outstanding <= 0:
+            show_info(
+                self,
+                "Nothing to redeem",
+                "Store credit can only be redeemed against an outstanding balance.",
+            )
+            return
+        dialog = PaymentDialog(
+            self,
+            max_amount=min(credit, outstanding),
+            title=f"Redeem store credit — {customer.name}",
+        )
+        if not dialog.exec():
+            return
+        try:
+            payments = self.service.redeem_store_credit(
+                self.customer_id, dialog.amount, reference="Store credit redemption"
+            )
+            self.session.commit()
+            self._reload()
+            show_info(
+                self,
+                "Store credit redeemed",
+                f"Applied {format_money(dialog.amount)} across "
+                f"{len(payments)} invoice(s).",
+            )
+        except MobixError as exc:
+            show_error(self, "Redemption failed", str(exc))
 
     def closeEvent(self, event):  # noqa: N802
         self.session.close()

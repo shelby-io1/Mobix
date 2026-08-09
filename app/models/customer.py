@@ -21,6 +21,9 @@ class Customer(Base, ActiveMixin, TimestampMixin):
     address: Mapped[str | None] = mapped_column(Text)
     notes: Mapped[str | None] = mapped_column(Text)
     credit_limit: Mapped[float] = mapped_column(Numeric(14, 2), default=0, nullable=False)
+    store_credit: Mapped[float] = mapped_column(
+        Numeric(14, 2), default=0, nullable=False
+    )
 
     sales: Mapped[list["Sale"]] = relationship(back_populates="customer")  # noqa: F821
     payments: Mapped[list["Payment"]] = relationship(back_populates="customer")  # noqa: F821

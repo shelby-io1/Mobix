@@ -132,6 +132,7 @@ class CustomerService(ServiceBase):
                 Sale.status != SaleStatus.VOIDED,
             )
             .group_by(Sale.customer_id)
+            .having(func.coalesce(func.sum(Sale.balance), 0) > 0)
         ).all()
         return {int(row[0]): float(row[1] or 0) for row in rows}
 
@@ -230,6 +231,87 @@ class CustomerService(ServiceBase):
                 "Customer",
                 customer.id,
                 f"Payment of {amount:.2f} received from {customer.name}",
+            )
+            self.session.flush()
+        return created
+
+    # ---- Store credit ----
+    def store_credit_balance(self, customer_id: int) -> float:
+        customer = self.repo.get_or_404(customer_id)
+        return float(customer.store_credit or 0)
+
+    def redeem_store_credit(
+        self,
+        customer_id: int,
+        amount: float,
+        reference: str | None = None,
+    ) -> list[Payment]:
+        """Apply a customer's store credit to their oldest open invoices.
+
+        Reduces the store-credit balance and records STORE_CREDIT payment
+        rows, mirroring the FIFO allocation of ``record_payment``.
+        """
+        self.require_permission("CUSTOMERS_MANAGE")
+        customer = self.repo.get_or_404(customer_id)
+        if amount <= 0:
+            raise ValidationError("Store credit amount must be positive.")
+        balance = float(customer.store_credit or 0)
+        if amount > balance + 0.005:
+            raise ValidationError(
+                f"Store credit available is {balance:.2f}, not {amount:.2f}."
+            )
+        outstanding = self.outstanding(customer_id)
+        if amount > outstanding + 0.005:
+            raise ValidationError(
+                f"Store credit redemption ({amount:.2f}) exceeds the "
+                f"outstanding balance ({outstanding:.2f})."
+            )
+
+        open_sales = list(
+            self.session.scalars(
+                select(Sale)
+                .where(
+                    Sale.customer_id == customer_id,
+                    Sale.status != SaleStatus.VOIDED,
+                    Sale.balance > 0,
+                )
+                .order_by(Sale.sale_date.asc(), Sale.id.asc())
+            ).all()
+        )
+        if not open_sales:
+            raise ValidationError(
+                f"{customer.name} has no outstanding invoices to redeem "
+                "store credit against."
+            )
+
+        remaining = amount
+        created: list[Payment] = []
+        stamp = datetime.now()
+        with self.session.begin_nested():
+            for sale in open_sales:
+                if remaining <= 0.005:
+                    break
+                alloc = min(float(sale.balance), remaining)
+                sale.balance = round(float(sale.balance) - alloc, 2)
+                sale.paid = round(float(sale.paid) + alloc, 2)
+                remaining = round(remaining - alloc, 2)
+                payment = Payment(
+                    sale_id=sale.id,
+                    customer_id=customer.id,
+                    amount=alloc,
+                    method=PaymentMethod.STORE_CREDIT,
+                    payment_date=stamp,
+                    reference=reference or "Store credit redemption",
+                    created_by=self.current_user.id if self.current_user else None,
+                )
+                self.payment_repo.add(payment)
+                created.append(payment)
+            customer.store_credit = round(balance - amount, 2)
+            AuditService(self.session, self.current_user).log(
+                AUDIT_PAYMENT_RECEIVED,
+                "Customer",
+                customer.id,
+                f"Store credit of {amount:.2f} redeemed by {customer.name}",
             )
             self.session.flush()
         return created

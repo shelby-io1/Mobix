@@ -72,7 +72,7 @@ class CustomersPage(BasePage):
         self.content_layout.addWidget(self.total_label)
 
         self.table = _make_table(
-            ["Code", "Name", "Phone", "Credit limit", "Purchases", "Outstanding", "Status"]
+            ["Code", "Name", "Phone", "Credit limit", "Store credit", "Purchases", "Outstanding", "Status"]
         )
         self.table.doubleClicked.connect(lambda _: self._view())
         self.content_layout.addWidget(self.table, 1)
@@ -84,6 +84,7 @@ class CustomersPage(BasePage):
         customers = service.search(self.search_edit.text())
         outstanding = service.outstanding_map()
         summaries = {c.id: service.summary(c.id) for c in customers}
+        credits = {c.id: service.store_credit_balance(c.id) for c in customers}
 
         self.table.setRowCount(len(customers))
         for row, customer in enumerate(customers):
@@ -92,9 +93,10 @@ class CustomersPage(BasePage):
             self.table.setItem(row, 1, _row(customer.name))
             self.table.setItem(row, 2, _row(customer.phone or "-"))
             self.table.setItem(row, 3, _row(format_money(customer.credit_limit)))
-            self.table.setItem(row, 4, _row(format_money(summary.total_purchases)))
-            self.table.setItem(row, 5, _row(format_money(summary.outstanding)))
-            self.table.setItem(row, 6, _row("Active" if customer.active else "Inactive"))
+            self.table.setItem(row, 4, _row(format_money(credits[customer.id])))
+            self.table.setItem(row, 5, _row(format_money(summary.total_purchases)))
+            self.table.setItem(row, 6, _row(format_money(summary.outstanding)))
+            self.table.setItem(row, 7, _row("Active" if customer.active else "Inactive"))
             self.table.item(row, 0).setData(Qt.ItemDataRole.UserRole, customer.id)
 
         self.total_label.setText(

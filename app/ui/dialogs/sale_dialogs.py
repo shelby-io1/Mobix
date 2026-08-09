@@ -68,7 +68,7 @@ class PaymentPlanDialog(BaseDialog):
         self.table.insertRow(row)
         method_combo = QComboBox()
         for method in PaymentMethod:
-            if method == PaymentMethod.CREDIT:
+            if method in (PaymentMethod.CREDIT, PaymentMethod.STORE_CREDIT):
                 continue
             method_combo.addItem(method.value.replace("_", " ").title(), method)
         self.table.setCellWidget(row, 0, method_combo)

@@ -38,6 +38,7 @@ class PaymentMethod(str, enum.Enum):
     CARD = "CARD"
     BANK_TRANSFER = "BANK_TRANSFER"
     CREDIT = "CREDIT"
+    STORE_CREDIT = "STORE_CREDIT"
     OTHER = "OTHER"
 
 
