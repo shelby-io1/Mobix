@@ -1,0 +1,171 @@
+"""Dialogs for customers: detail view with history and credit payments."""
+
+from __future__ import annotations
+
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import (
+    QHBoxLayout,
+    QHeaderView,
+    QLabel,
+    QPushButton,
+    QTableWidget,
+    QTableWidgetItem,
+    QVBoxLayout,
+    QWidget,
+)
+
+from ...core.database import create_session
+from ...core.exceptions import MobixError
+from ...models.enums import PaymentMethod, SaleStatus
+from ...services.customer_service import CustomerService
+from ...utils.formatters import format_date, format_money
+from .base import BaseDialog, show_error, show_info
+from .purchase_dialogs import PaymentDialog
+
+
+def _make_table(columns: list[str]) -> QTableWidget:
+    table = QTableWidget(0, len(columns))
+    table.setHorizontalHeaderLabels(columns)
+    table.setAlternatingRowColors(True)
+    table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
+    table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
+    table.verticalHeader().setVisible(False)
+    table.horizontalHeader().setStretchLastSection(True)
+    table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
+    return table
+
+
+def _cell(text: str) -> QTableWidgetItem:
+    item = QTableWidgetItem(text)
+    item.setTextAlignment(Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft)
+    return item
+
+
+class CustomerViewDialog(BaseDialog):
+    def __init__(self, parent: QWidget | None, customer_id: int):
+        super().__init__("Customer Details", parent, ok_text="Close", minimum_width=820)
+        self.customer_id = customer_id
+        self.session = create_session()
+        self.service = CustomerService(self.session)
+
+        self.detail = QWidget()
+        self.detail_layout = QVBoxLayout(self.detail)
+        self.detail_layout.setContentsMargins(0, 0, 0, 0)
+        self.detail_layout.setSpacing(10)
+        self.content_layout.addWidget(self.detail)
+
+        self._reload()
+
+    def _clear_detail(self) -> None:
+        while self.detail_layout.count():
+            item = self.detail_layout.takeAt(0)
+            widget = item.widget()
+            if widget is not None:
+                widget.deleteLater()
+            elif item.layout() is not None:
+                self._clear_layout(item.layout())
+
+    @staticmethod
+    def _clear_layout(layout) -> None:
+        while layout.count():
+            item = layout.takeAt(0)
+            widget = item.widget()
+            if widget is not None:
+                widget.deleteLater()
+            elif item.layout() is not None:
+                CustomerViewDialog._clear_layout(item.layout())
+
+    def _reload(self) -> None:
+        customer = self.service.get(self.customer_id)
+        summary = self.service.summary(self.customer_id)
+        self.heading.setText(customer.name)
+        self._clear_detail()
+
+        buttons = QHBoxLayout()
+        self.pay_btn = QPushButton("Receive payment")
+        self.pay_btn.setProperty("class", "primary")
+        self.pay_btn.clicked.connect(self._receive_payment)
+        buttons.addWidget(self.pay_btn)
+        buttons.addStretch(1)
+        self.detail_layout.addLayout(buttons)
+
+        status = "Active" if customer.active else "Inactive"
+        info = QLabel(
+            f"<b>{customer.customer_code}</b> &middot; {customer.phone or '-'} "
+            f"&middot; {customer.email or '-'} &middot; {status}"
+        )
+        self.detail_layout.addWidget(info)
+
+        totals = QLabel(
+            f"Purchases: <b>{format_money(summary.total_purchases)}</b> &nbsp; "
+            f"Paid: <b>{format_money(summary.total_paid)}</b> &nbsp; "
+            f"Outstanding: <b>{format_money(summary.outstanding)}</b> &nbsp; "
+            f"Invoices: {summary.purchase_count} &nbsp; "
+            f"Credit limit: {format_money(customer.credit_limit)}"
+        )
+        self.detail_layout.addWidget(totals)
+
+        history = _make_table(["Invoice", "Date", "Total", "Paid", "Balance", "Status"])
+        for sale in self.service.purchase_history(self.customer_id):
+            self._append(history, [
+                sale.invoice_number,
+                sale.sale_date.strftime("%d %b %Y %H:%M"),
+                format_money(sale.total),
+                format_money(sale.paid),
+                format_money(sale.balance),
+                SaleStatus(sale.status).value.replace("_", " ").title(),
+            ])
+        self.detail_layout.addWidget(QLabel("Purchase history"))
+        self.detail_layout.addWidget(history)
+
+        payments = _make_table(["Date", "Method", "Amount", "Reference", "Notes"])
+        for payment in self.service.payment_history(self.customer_id):
+            self._append(payments, [
+                format_date(payment.payment_date),
+                PaymentMethod(payment.method).value.replace("_", " ").title(),
+                format_money(payment.amount),
+                payment.reference or "-",
+                payment.notes or "-",
+            ])
+        self.detail_layout.addWidget(QLabel("Payment history"))
+        self.detail_layout.addWidget(payments)
+
+        self.pay_btn.setEnabled(round(summary.outstanding, 2) > 0)
+
+    def _append(self, table: QTableWidget, values: list[str]) -> None:
+        row = table.rowCount()
+        table.insertRow(row)
+        for col, value in enumerate(values):
+            table.setItem(row, col, _cell(value))
+
+    def _receive_payment(self) -> None:
+        customer = self.service.get(self.customer_id)
+        outstanding = self.service.outstanding(self.customer_id)
+        if outstanding <= 0:
+            show_info(self, "No balance", "This customer has no outstanding balance.")
+            return
+        dialog = PaymentDialog(self, max_amount=outstanding, title="Receive payment")
+        if not dialog.exec():
+            return
+        try:
+            payments = self.service.record_payment(
+                self.customer_id,
+                dialog.amount,
+                method=dialog.method,
+                reference=dialog.reference,
+                notes=dialog.notes,
+            )
+            self.session.commit()
+            self._reload()
+            show_info(
+                self,
+                "Payment received",
+                f"Received {format_money(dialog.amount)} across "
+                f"{len(payments)} invoice(s).",
+            )
+        except MobixError as exc:
+            show_error(self, "Payment failed", str(exc))
+
+    def closeEvent(self, event):  # noqa: N802
+        self.session.close()
+        super().closeEvent(event)

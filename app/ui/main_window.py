@@ -22,6 +22,8 @@ from .components.cards import Toast
 from .components.sidebar import NavSidebar, NAV_LABELS
 from .components.topbar import TopBar
 from .pages.dashboard import DashboardPage
+from .pages.credit import CreditPage
+from .pages.customers import CustomersPage
 from .pages.placeholder import PlaceholderPage
 from .pages.products import ProductsPage
 from .pages.pos import PosPage
@@ -103,6 +105,10 @@ class MainWindow(QMainWindow):
                 page = NewPurchasePage()
             elif key == "purchases_history":
                 page = PurchasesHistoryPage()
+            elif key == "customers":
+                page = CustomersPage()
+            elif key == "credit":
+                page = CreditPage()
             else:
                 page = PlaceholderPage(key, label)
             self.stack.addWidget(page)
