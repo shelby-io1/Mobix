@@ -1,0 +1,55 @@
+"""Service base class: session + optional current-user context."""
+
+from __future__ import annotations
+
+from sqlalchemy.orm import Session
+
+from ..core.database import create_session
+from ..core.exceptions import PermissionDeniedError
+from ..models.user import User
+
+
+class ServiceBase:
+    """Services own business rules and transactions.
+
+    ``current_user`` is optional; when present the service can enforce
+    permissions and attribute audit entries to the user.
+    """
+
+    def __init__(self, session: Session | None = None, current_user: User | None = None):
+        self._owns_session = session is None
+        self.session = session or create_session()
+        self.current_user = current_user
+
+    def close(self) -> None:
+        if self._owns_session:
+            self.session.close()
+
+    def commit(self) -> None:
+        self.session.commit()
+
+    def rollback(self) -> None:
+        self.session.rollback()
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, exc_type, exc, tb):
+        try:
+            if exc_type is None:
+                self.commit()
+        finally:
+            self.close()
+
+    def require_permission(self, code: str) -> None:
+        """Raise if the current user's role lacks the given permission."""
+        if self.current_user is None:
+            return
+        user = self.session.get(User, self.current_user.id)
+        if user is None or not user.active:
+            raise PermissionDeniedError("Inactive or unknown user.")
+        permissions = {p.code for p in user.role.permissions} if user.role else set()
+        if code not in permissions:
+            raise PermissionDeniedError(
+                f"You do not have permission to perform this action ({code})."
+            )
