@@ -1,0 +1,41 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.eggs/
+build/
+dist/
+*.egg
+
+# Virtual environments
+.venv/
+venv/
+env/
+
+# IDE
+.vscode/
+.idea/
+*.swp
+
+# Application runtime data
+data/*.db
+data/*.db-journal
+data/*.db-wal
+data/*.db-shm
+data/backups/
+logs/
+*.log
+
+# Generated reports/exports
+reports/
+exports/
+
+# Packaging
+*.spec
+
+# OS
+Thumbs.db
+.DS_Store
+
+# Original spec document
+*.docx
