@@ -18,6 +18,7 @@ from ..repositories.payment_repository import PaymentRepository
 from ..repositories.sale_repository import SaleRepository
 from .audit_service import AuditService
 from .base import ServiceBase
+from .cash_register_service import CashRegisterService
 
 
 @dataclass
@@ -232,6 +233,14 @@ class CustomerService(ServiceBase):
                 customer.id,
                 f"Payment of {amount:.2f} received from {customer.name}",
             )
+            if method == PaymentMethod.CASH:
+                CashRegisterService(
+                    self.session, self.current_user
+                ).record_customer_payment(
+                    amount=amount,
+                    reference=reference,
+                    description=f"Payment from {customer.name}",
+                )
             self.session.flush()
         return created
 

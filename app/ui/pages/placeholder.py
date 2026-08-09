@@ -20,8 +20,6 @@ PHASE_MAP: dict[str, str] = {
     "suppliers": "Phase 5",
     "customers": "Phase 7",
     "credit": "Phase 7",
-    "expenses": "Phase 10",
-    "cash_register": "Phase 10",
     "reports": "Phase 11",
     "employees": "Phase 12",
     "settings": "Phase 13",

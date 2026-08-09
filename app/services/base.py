@@ -21,6 +21,21 @@ class ServiceBase:
         self.session = session or create_session()
         self.current_user = current_user
 
+    def begin_nested(self):
+        """Start a SAVEPOINT block that behaves correctly on SQLite.
+
+        pysqlite begins the underlying SQLite transaction lazily before the
+        first DML statement, so a SAVEPOINT issued first would implicitly
+        begin (and, on RELEASE, COMMIT) the whole transaction. Forcing a
+        real BEGIN first makes SAVEPOINT/RELEASE/ROLLBACK honour the outer
+        transaction, so a failed atomic block never leaks partial rows.
+        """
+        dbapi = self.session.connection().connection
+        if hasattr(dbapi, "in_transaction") and not dbapi.in_transaction:
+            dbapi.execute("BEGIN")
+            dbapi.in_transaction = True
+        return self.session.begin_nested()
+
     def close(self) -> None:
         if self._owns_session:
             self.session.close()

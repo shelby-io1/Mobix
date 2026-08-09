@@ -22,8 +22,10 @@ from .components.cards import Toast
 from .components.sidebar import NavSidebar, NAV_LABELS
 from .components.topbar import TopBar
 from .pages.dashboard import DashboardPage
+from .pages.cash_register import CashRegisterPage
 from .pages.credit import CreditPage
 from .pages.customers import CustomersPage
+from .pages.expenses import ExpensesPage
 from .pages.placeholder import PlaceholderPage
 from .pages.products import ProductsPage
 from .pages.pos import PosPage
@@ -118,6 +120,10 @@ class MainWindow(QMainWindow):
                 page = RepairsPage()
             elif key == "warranty":
                 page = WarrantiesPage()
+            elif key == "expenses":
+                page = ExpensesPage()
+            elif key == "cash_register":
+                page = CashRegisterPage()
             else:
                 page = PlaceholderPage(key, label)
             self.stack.addWidget(page)

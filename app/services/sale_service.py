@@ -34,6 +34,7 @@ from ..models.payment import Payment
 from ..repositories.sale_repository import SaleRepository
 from .audit_service import AuditService
 from .base import ServiceBase
+from .cash_register_service import CashRegisterService
 from .customer_service import CustomerService
 from .inventory_service import InventoryService
 from .settings_service import SettingsService
@@ -257,6 +258,7 @@ class SaleService(ServiceBase):
         )
 
     def _apply_payments(self, sale: Sale, payments: list[SalePaymentData]) -> None:
+        register = CashRegisterService(self.session, self.current_user)
         for payment in payments:
             if payment.amount <= 0:
                 raise ValidationError("Payment amounts must be positive.")
@@ -272,6 +274,12 @@ class SaleService(ServiceBase):
                     created_by=self.current_user.id if self.current_user else None,
                 )
             )
+            if payment.method == PaymentMethod.CASH:
+                register.record_cash_sale(
+                    amount=payment.amount,
+                    reference=sale.invoice_number,
+                    description=f"Sale {sale.invoice_number}",
+                )
         sale.paid = round(sum(p.amount for p in payments), 2)
         sale.balance = round(sale.total - sale.paid, 2)
         self.session.flush()

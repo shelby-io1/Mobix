@@ -26,6 +26,7 @@ from ..repositories.purchase_repository import (
 )
 from .audit_service import AuditService
 from .base import ServiceBase
+from .cash_register_service import CashRegisterService
 from .inventory_service import InventoryService
 from .settings_service import SettingsService
 from .unit_service import ProductUnitService, UnitData
@@ -211,6 +212,7 @@ class PurchaseService(ServiceBase):
     def _apply_payments(
         self, purchase: Purchase, payments: list[PurchasePaymentData]
     ) -> None:
+        register = CashRegisterService(self.session, self.current_user)
         for payment in payments:
             if payment.amount <= 0:
                 raise ValidationError("Payment amounts must be positive.")
@@ -226,6 +228,12 @@ class PurchaseService(ServiceBase):
                     created_by=self.current_user.id if self.current_user else None,
                 )
             )
+            if payment.method == PaymentMethod.CASH:
+                register.record_supplier_payment(
+                    amount=payment.amount,
+                    reference=purchase.purchase_number,
+                    description=f"Purchase {purchase.purchase_number}",
+                )
         purchase.paid = round(sum(p.amount for p in payments), 2)
         purchase.balance = round(purchase.total - purchase.paid, 2)
 
@@ -278,6 +286,12 @@ class PurchaseService(ServiceBase):
                 created_by=self.current_user.id if self.current_user else None,
             )
         )
+        if method == PaymentMethod.CASH:
+            CashRegisterService(self.session, self.current_user).record_supplier_payment(
+                amount=amount,
+                reference=reference or purchase.purchase_number,
+                description=f"Payment on purchase {purchase.purchase_number}",
+            )
         purchase.paid = round(purchase.paid + amount, 2)
         purchase.balance = round(purchase.balance - amount, 2)
         self.session.flush()

@@ -39,6 +39,7 @@ from ..repositories.return_repository import ReturnRepository
 from ..repositories.sale_repository import SaleRepository
 from .audit_service import AuditService
 from .base import ServiceBase
+from .cash_register_service import CashRegisterService
 from .inventory_service import InventoryService
 from .sale_service import CartItemData, SaleData, SalePaymentData, SaleService
 from .settings_service import SettingsService
@@ -492,6 +493,11 @@ class ReturnService(ServiceBase):
                     notes=f"Cash refund on return {ret.return_number}",
                     created_by=self.current_user.id if self.current_user else None,
                 )
+            )
+            CashRegisterService(self.session, self.current_user).record_cash_refund(
+                amount=refund_amount,
+                reference=ret.return_number,
+                description=f"Cash refund on return {ret.return_number}",
             )
         sale.balance = max(round(float(sale.total or 0) - float(sale.paid or 0), 2), 0)
 
