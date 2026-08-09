@@ -24,6 +24,7 @@ from .components.topbar import TopBar
 from .pages.dashboard import DashboardPage
 from .pages.placeholder import PlaceholderPage
 from .pages.products import ProductsPage
+from .pages.stock import ImeiPage, MovementsPage, StockPage
 
 
 class MainWindow(QMainWindow):
@@ -82,6 +83,12 @@ class MainWindow(QMainWindow):
                 page: QWidget = DashboardPage()
             elif key == "products":
                 page = ProductsPage()
+            elif key == "stock":
+                page = StockPage()
+            elif key == "imei":
+                page = ImeiPage()
+            elif key == "movements":
+                page = MovementsPage()
             else:
                 page = PlaceholderPage(key, label)
             self.stack.addWidget(page)

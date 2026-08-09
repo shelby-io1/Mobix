@@ -35,6 +35,11 @@ class ProductUnitRepository(BaseRepository[ProductUnit]):
             select(ProductUnit).where(ProductUnit.imei1 == imei.strip())
         )
 
+    def get_by_serial(self, serial: str) -> ProductUnit | None:
+        return self.session.scalar(
+            select(ProductUnit).where(ProductUnit.serial_number == serial.strip())
+        )
+
     def available_for_product(self, product_id: int) -> list[ProductUnit]:
         stmt = (
             select(ProductUnit)
