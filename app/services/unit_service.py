@@ -68,8 +68,10 @@ class ProductUnitService(ServiceBase):
         purchase_id: int | None = None,
         purchase_item_id: int | None = None,
         reason: str = "Unit registration",
+        require_permission: bool = True,
     ) -> list[ProductUnit]:
-        self.require_permission("INVENTORY_ADJUST")
+        if require_permission:
+            self.require_permission("INVENTORY_ADJUST")
         created: list[ProductUnit] = []
         for data in units:
             self._validate_unit(product, data)

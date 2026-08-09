@@ -65,6 +65,12 @@ class SettingsService(ServiceBase):
         except (TypeError, ValueError):
             return default
 
+    def get_int(self, key: str, default: int = 0) -> int:
+        try:
+            return int(float(self.get(key)))
+        except (TypeError, ValueError):
+            return default
+
     def set(self, key: str, value: Any, category: str = "general") -> None:
         record = self.repo.get_by_key(key)
         if record is None:
