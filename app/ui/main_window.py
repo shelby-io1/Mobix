@@ -23,6 +23,7 @@ from .components.sidebar import NavSidebar, NAV_LABELS
 from .components.topbar import TopBar
 from .pages.dashboard import DashboardPage
 from .pages.placeholder import PlaceholderPage
+from .pages.products import ProductsPage
 
 
 class MainWindow(QMainWindow):
@@ -79,6 +80,8 @@ class MainWindow(QMainWindow):
         for key, label in NAV_LABELS.items():
             if key == "dashboard":
                 page: QWidget = DashboardPage()
+            elif key == "products":
+                page = ProductsPage()
             else:
                 page = PlaceholderPage(key, label)
             self.stack.addWidget(page)
