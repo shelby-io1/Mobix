@@ -51,8 +51,9 @@ def _row(text: str) -> QTableWidgetItem:
 
 
 class ProductsTab(QWidget):
-    def __init__(self, parent=None):
+    def __init__(self, parent=None, current_user=None):
         super().__init__(parent)
+        self.current_user = current_user
         self.session = create_session()
         self._debounce = QTimer(self)
         self._debounce.setSingleShot(True)
@@ -111,11 +112,11 @@ class ProductsTab(QWidget):
         self.brand_combo.blockSignals(True)
         self.category_combo.clear()
         self.category_combo.addItem("All categories", None)
-        for category in CategoryService(self.session).list():
+        for category in CategoryService(self.session, self.current_user).list():
             self.category_combo.addItem(category.name, category.id)
         self.brand_combo.clear()
         self.brand_combo.addItem("All brands", None)
-        for brand in BrandService(self.session).list():
+        for brand in BrandService(self.session, self.current_user).list():
             self.brand_combo.addItem(brand.name, brand.id)
         index = self.category_combo.findData(current_cat)
         self.category_combo.setCurrentIndex(index if index >= 0 else 0)
@@ -125,14 +126,14 @@ class ProductsTab(QWidget):
         self.brand_combo.blockSignals(False)
 
     def _reload(self) -> None:
-        service = ProductService(self.session)
+        service = ProductService(self.session, self.current_user)
         products = service.list_filtered(
             search=self.search_edit.text(),
             category_id=self.category_combo.currentData(),
             brand_id=self.brand_combo.currentData(),
             product_type=self.type_combo.currentData(),
         )
-        stock = InventoryService(self.session).stock_for_products(list(products))
+        stock = InventoryService(self.session, self.current_user).stock_for_products(list(products))
 
         self.table.setRowCount(len(products))
         for row, product in enumerate(products):
@@ -159,7 +160,7 @@ class ProductsTab(QWidget):
         return item.data(Qt.ItemDataRole.UserRole) if item else None
 
     def _add(self) -> None:
-        dialog = ProductDialog(self)
+        dialog = ProductDialog(self, current_user=self.current_user)
         if dialog.exec():
             self._reload_combos()
             self._reload()
@@ -168,7 +169,7 @@ class ProductsTab(QWidget):
         product_id = self._selected_product_id()
         if product_id is None:
             return
-        dialog = ProductDialog(self, product_id=product_id)
+        dialog = ProductDialog(self, product_id=product_id, current_user=self.current_user)
         if dialog.exec():
             self._reload_combos()
             self._reload()
@@ -177,7 +178,7 @@ class ProductsTab(QWidget):
         product_id = self._selected_product_id()
         if product_id is None:
             return
-        service = ProductService(self.session)
+        service = ProductService(self.session, self.current_user)
         product = service.get(product_id)
         if not confirm(
             self,
@@ -192,8 +193,9 @@ class ProductsTab(QWidget):
 
 
 class CategoriesTab(QWidget):
-    def __init__(self, parent=None):
+    def __init__(self, parent=None, current_user=None):
         super().__init__(parent)
+        self.current_user = current_user
         self.session = create_session()
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -223,7 +225,7 @@ class CategoriesTab(QWidget):
         self._reload()
 
     def _reload(self) -> None:
-        service = CategoryService(self.session)
+        service = CategoryService(self.session, self.current_user)
         categories = service.list(self.search_edit.text())
         counts = service.repo.product_count()
         self.table.setRowCount(len(categories))
@@ -242,7 +244,7 @@ class CategoriesTab(QWidget):
         return item.data(Qt.ItemDataRole.UserRole) if item else None
 
     def _add(self) -> None:
-        dialog = CategoryDialog(self)
+        dialog = CategoryDialog(self, current_user=self.current_user)
         if dialog.exec():
             self._reload()
 
@@ -250,7 +252,7 @@ class CategoriesTab(QWidget):
         category_id = self._selected_id()
         if category_id is None:
             return
-        dialog = CategoryDialog(self, category_id=category_id)
+        dialog = CategoryDialog(self, category_id=category_id, current_user=self.current_user)
         if dialog.exec():
             self._reload()
 
@@ -258,7 +260,7 @@ class CategoriesTab(QWidget):
         category_id = self._selected_id()
         if category_id is None:
             return
-        service = CategoryService(self.session)
+        service = CategoryService(self.session, self.current_user)
         category = service.get(category_id)
         if not confirm(self, "Deactivate category", f"Deactivate '{category.name}'?", destructive=True):
             return
@@ -268,8 +270,9 @@ class CategoriesTab(QWidget):
 
 
 class BrandsTab(QWidget):
-    def __init__(self, parent=None):
+    def __init__(self, parent=None, current_user=None):
         super().__init__(parent)
+        self.current_user = current_user
         self.session = create_session()
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -299,7 +302,7 @@ class BrandsTab(QWidget):
         self._reload()
 
     def _reload(self) -> None:
-        service = BrandService(self.session)
+        service = BrandService(self.session, self.current_user)
         brands = service.list(self.search_edit.text())
         counts = service.repo.product_count()
         self.table.setRowCount(len(brands))
@@ -318,7 +321,7 @@ class BrandsTab(QWidget):
         return item.data(Qt.ItemDataRole.UserRole) if item else None
 
     def _add(self) -> None:
-        dialog = BrandDialog(self)
+        dialog = BrandDialog(self, current_user=self.current_user)
         if dialog.exec():
             self._reload()
 
@@ -326,7 +329,7 @@ class BrandsTab(QWidget):
         brand_id = self._selected_id()
         if brand_id is None:
             return
-        dialog = BrandDialog(self, brand_id=brand_id)
+        dialog = BrandDialog(self, brand_id=brand_id, current_user=self.current_user)
         if dialog.exec():
             self._reload()
 
@@ -334,7 +337,7 @@ class BrandsTab(QWidget):
         brand_id = self._selected_id()
         if brand_id is None:
             return
-        service = BrandService(self.session)
+        service = BrandService(self.session, self.current_user)
         brand = service.get(brand_id)
         if not confirm(self, "Deactivate brand", f"Deactivate '{brand.name}'?", destructive=True):
             return
@@ -344,12 +347,12 @@ class BrandsTab(QWidget):
 
 
 class ProductsPage(BasePage):
-    def __init__(self, parent=None):
-        super().__init__("Products", "Manage products, categories and brands.", parent=parent)
+    def __init__(self, parent=None, current_user=None):
+        super().__init__("Products", "Manage products, categories and brands.", parent=parent, current_user=current_user)
         self.tabs = QTabWidget()
-        self.products_tab = ProductsTab()
-        self.categories_tab = CategoriesTab()
-        self.brands_tab = BrandsTab()
+        self.products_tab = ProductsTab(current_user=current_user)
+        self.categories_tab = CategoriesTab(current_user=current_user)
+        self.brands_tab = BrandsTab(current_user=current_user)
         self.tabs.addTab(self.products_tab, "Products")
         self.tabs.addTab(self.categories_tab, "Categories")
         self.tabs.addTab(self.brands_tab, "Brands")

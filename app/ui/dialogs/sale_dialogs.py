@@ -186,12 +186,12 @@ class UnitSelectionDialog(BaseDialog):
 
 
 class SaleViewDialog(BaseDialog):
-    def __init__(self, parent: QWidget | None, sale_id: int):
+    def __init__(self, parent: QWidget | None, sale_id: int, current_user=None):
         super().__init__("Sale Details", parent, ok_text="Close", minimum_width=820)
         self.sale_id = sale_id
         self.session = create_session()
-        self.service = SaleService(self.session)
-        self.settings = SettingsService(self.session).get_all()
+        self.service = SaleService(self.session, current_user)
+        self.settings = SettingsService(self.session, current_user).get_all()
 
         self.detail = QWidget()
         self.detail_layout = QVBoxLayout(self.detail)

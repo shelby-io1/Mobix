@@ -72,6 +72,7 @@ class SettingsService(ServiceBase):
             return default
 
     def set(self, key: str, value: Any, category: str = "general") -> None:
+        self.require_permission("SETTINGS_MANAGE")
         record = self.repo.get_by_key(key)
         if record is None:
             record = Setting(key=key, value=str(value), category=category)

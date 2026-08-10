@@ -41,11 +41,13 @@ class InventoryService(ServiceBase):
 
     # ---- Read side ----
     def stock_for_product(self, product: Product) -> int:
+        self.require_permission("INVENTORY_VIEW")
         if product.product_type == ProductType.SERIALIZED:
             return len(self.unit_repo.available_for_product(product.id))
         return self.inv_repo.quantity(product.id)
 
     def stock_for_products(self, products: list[Product]) -> dict[int, int]:
+        self.require_permission("INVENTORY_VIEW")
         if not products:
             return {}
         ids = [p.id for p in products]
@@ -79,6 +81,7 @@ class InventoryService(ServiceBase):
         return {pid: result.get(pid, 0) for pid in ids}
 
     def low_stock(self, limit: int = 200) -> list[tuple[Product, int]]:
+        self.require_permission("INVENTORY_VIEW")
         products = self.session.scalars(
             select(Product).where(Product.active.is_(True))
         ).all()
@@ -92,6 +95,7 @@ class InventoryService(ServiceBase):
         return low[:limit]
 
     def out_of_stock(self, limit: int = 200) -> list[tuple[Product, int]]:
+        self.require_permission("INVENTORY_VIEW")
         products = self.session.scalars(
             select(Product).where(Product.active.is_(True))
         ).all()
@@ -108,6 +112,7 @@ class InventoryService(ServiceBase):
         end: datetime | None = None,
         limit: int = 500,
     ) -> list[InventoryMovement]:
+        self.require_permission("INVENTORY_VIEW")
         stmt = select(InventoryMovement).order_by(
             InventoryMovement.timestamp.desc(), InventoryMovement.id.desc()
         )

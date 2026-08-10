@@ -34,7 +34,7 @@ from .base import BaseDialog, show_error
 
 
 class ProductDialog(BaseDialog):
-    def __init__(self, parent=None, product_id: int | None = None):
+    def __init__(self, parent=None, product_id: int | None = None, current_user=None):
         title = "Edit Product" if product_id else "New Product"
         super().__init__(title, parent, ok_text="Save", minimum_width=620)
         self.product_id = product_id
@@ -42,6 +42,7 @@ class ProductDialog(BaseDialog):
         self.removed_ids: set[int] = set()
         self.new_paths: list[str] = []
         self.session = create_session()
+        self.current_user = current_user
 
         self._build_form()
         if product_id is not None:
@@ -57,12 +58,12 @@ class ProductDialog(BaseDialog):
 
         self.brand_combo = QComboBox()
         self.brand_combo.addItem("— None —", None)
-        for brand in BrandService(self.session).list():
+        for brand in BrandService(self.session, self.current_user).list():
             self.brand_combo.addItem(brand.name, brand.id)
 
         self.category_combo = QComboBox()
         self.category_combo.addItem("— None —", None)
-        for category in CategoryService(self.session).list():
+        for category in CategoryService(self.session, self.current_user).list():
             self.category_combo.addItem(category.name, category.id)
 
         self.type_combo = QComboBox()
@@ -136,7 +137,7 @@ class ProductDialog(BaseDialog):
         self.content_layout.addLayout(buttons)
 
     def _load(self, product_id: int) -> None:
-        service = ProductService(self.session)
+        service = ProductService(self.session, self.current_user)
         details = service.get_details(product_id)
         product = details.product
 
@@ -210,7 +211,7 @@ class ProductDialog(BaseDialog):
         )
 
     def ok(self) -> bool:
-        service = ProductService(self.session)
+        service = ProductService(self.session, self.current_user)
         try:
             if self.product_id is None:
                 product = service.create(self._collect())

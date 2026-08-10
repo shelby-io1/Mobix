@@ -44,11 +44,12 @@ def _cell(text: str) -> QTableWidgetItem:
 
 
 class ExpensesPage(BasePage):
-    def __init__(self, parent=None):
+    def __init__(self, parent=None, current_user=None):
         super().__init__(
             "Expenses",
             "Record and track operating expenses by category.",
             parent=parent,
+            current_user=current_user,
         )
         self.session = create_session()
 
@@ -88,7 +89,7 @@ class ExpensesPage(BasePage):
         self.category_combo.blockSignals(False)
 
     def _reload(self) -> None:
-        service = ExpenseService(self.session)
+        service = ExpenseService(self.session, self.current_user)
         expenses = service.list(
             search=self.search_edit.text(),
             category=self.category_combo.currentData(),
@@ -117,7 +118,7 @@ class ExpensesPage(BasePage):
         if not dialog.exec() or dialog.expense_data is None:
             return
         try:
-            ExpenseService(self.session).create(dialog.expense_data)
+            ExpenseService(self.session, self.current_user).create(dialog.expense_data)
             self.session.commit()
             self._reload()
         except MobixError as exc:

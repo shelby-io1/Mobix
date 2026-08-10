@@ -68,8 +68,8 @@ def _product_status(quantity: int, minimum: int) -> str:
 
 
 class StockPage(BasePage):
-    def __init__(self, parent=None):
-        super().__init__("Stock", "Current stock levels and alerts.", parent=parent)
+    def __init__(self, parent=None, current_user=None):
+        super().__init__("Stock", "Current stock levels and alerts.", parent=parent, current_user=current_user)
         self.session = create_session()
 
         toolbar = QHBoxLayout()
@@ -114,18 +114,18 @@ class StockPage(BasePage):
         self.category_combo.blockSignals(True)
         self.category_combo.clear()
         self.category_combo.addItem("All categories", None)
-        for category in CategoryService(self.session).list():
+        for category in CategoryService(self.session, self.current_user).list():
             self.category_combo.addItem(category.name, category.id)
         index = self.category_combo.findData(current)
         self.category_combo.setCurrentIndex(index if index >= 0 else 0)
         self.category_combo.blockSignals(False)
 
     def _reload(self) -> None:
-        products = ProductService(self.session).list_filtered(
+        products = ProductService(self.session, self.current_user).list_filtered(
             search=self.search_edit.text(),
             category_id=self.category_combo.currentData(),
         )
-        inventory = InventoryService(self.session)
+        inventory = InventoryService(self.session, self.current_user)
         stock = inventory.stock_for_products(list(products))
 
         status_filter = self.status_combo.currentData()
@@ -154,7 +154,7 @@ class StockPage(BasePage):
             return None
         item = self.table.item(row, 0)
         product_id = item.data(Qt.ItemDataRole.UserRole) if item else None
-        return ProductService(self.session).get(product_id) if product_id else None
+        return ProductService(self.session, self.current_user).get(product_id) if product_id else None
 
     def _update_buttons(self) -> None:
         product = self._selected_product()
@@ -166,7 +166,7 @@ class StockPage(BasePage):
         product = self._selected_product()
         if product is None:
             return
-        dialog = AdjustStockDialog(self, product)
+        dialog = AdjustStockDialog(self, product, current_user=self.current_user)
         if dialog.exec():
             self.session.commit()
             self._reload()
@@ -175,7 +175,7 @@ class StockPage(BasePage):
         product = self._selected_product()
         if product is None:
             return
-        dialog = RegisterUnitsDialog(self, product)
+        dialog = RegisterUnitsDialog(self, product, current_user=self.current_user)
         if dialog.exec():
             self.session.commit()
             self._reload()
@@ -186,11 +186,12 @@ class StockPage(BasePage):
 
 
 class ImeiPage(BasePage):
-    def __init__(self, parent=None):
+    def __init__(self, parent=None, current_user=None):
         super().__init__(
             "IMEI Management",
             "Track serialized inventory by IMEI and serial number.",
             parent=parent,
+            current_user=current_user,
         )
         self.session = create_session()
 
@@ -233,20 +234,20 @@ class ImeiPage(BasePage):
         self.product_combo.blockSignals(True)
         self.product_combo.clear()
         self.product_combo.addItem("All products", None)
-        for product in ProductService(self.session).list_filtered(product_type=ProductType.SERIALIZED):
+        for product in ProductService(self.session, self.current_user).list_filtered(product_type=ProductType.SERIALIZED):
             self.product_combo.addItem(product.name, product.id)
         index = self.product_combo.findData(current)
         self.product_combo.setCurrentIndex(index if index >= 0 else 0)
         self.product_combo.blockSignals(False)
 
     def _reload(self) -> None:
-        units = ProductUnitService(self.session).list_units(
+        units = ProductUnitService(self.session, self.current_user).list_units(
             search=self.search_edit.text(),
             product_id=self.product_combo.currentData(),
             status=self.status_combo.currentData(),
         )
         product_names = {
-            p.id: p.name for p in ProductService(self.session).list()
+            p.id: p.name for p in ProductService(self.session, self.current_user).list()
         }
         self.table.setRowCount(len(units))
         for row, unit in enumerate(units):
@@ -267,15 +268,15 @@ class ImeiPage(BasePage):
             return None
         item = self.table.item(row, 0)
         unit_id = item.data(Qt.ItemDataRole.UserRole) if item else None
-        return ProductUnitService(self.session).get(unit_id) if unit_id else None
+        return ProductUnitService(self.session, self.current_user).get(unit_id) if unit_id else None
 
     def _register(self) -> None:
         product_id = self.product_combo.currentData()
         if product_id is None:
             show_warning(self, "Select product", "Select a serialized product to register units.")
             return
-        product = ProductService(self.session).get(product_id)
-        dialog = RegisterUnitsDialog(self, product)
+        product = ProductService(self.session, self.current_user).get(product_id)
+        dialog = RegisterUnitsDialog(self, product, current_user=self.current_user)
         if dialog.exec():
             self.session.commit()
             self._reload()
@@ -284,8 +285,8 @@ class ImeiPage(BasePage):
         unit = self._selected_unit()
         if unit is None:
             return
-        product = ProductService(self.session).get(unit.product_id)
-        dialog = UnitStatusDialog(self, product.name, unit.imei1 or unit.serial_number or "-", unit.status)
+        product = ProductService(self.session, self.current_user).get(unit.product_id)
+        dialog = UnitStatusDialog(self, product.name, unit.imei1 or unit.serial_number or "-", unit.status, current_user=self.current_user)
         dialog.unit_id = unit.id
         if dialog.exec():
             self.session.commit()
@@ -297,8 +298,8 @@ class ImeiPage(BasePage):
 
 
 class MovementsPage(BasePage):
-    def __init__(self, parent=None):
-        super().__init__("Stock Movements", "Full history of stock changes.", parent=parent)
+    def __init__(self, parent=None, current_user=None):
+        super().__init__("Stock Movements", "Full history of stock changes.", parent=parent, current_user=current_user)
         self.session = create_session()
 
         toolbar = QHBoxLayout()
@@ -329,20 +330,20 @@ class MovementsPage(BasePage):
         self.product_combo.blockSignals(True)
         self.product_combo.clear()
         self.product_combo.addItem("All products", None)
-        for product in ProductService(self.session).list():
+        for product in ProductService(self.session, self.current_user).list():
             self.product_combo.addItem(product.name, product.id)
         index = self.product_combo.findData(current)
         self.product_combo.setCurrentIndex(index if index >= 0 else 0)
         self.product_combo.blockSignals(False)
 
     def _reload(self) -> None:
-        inventory = InventoryService(self.session)
+        inventory = InventoryService(self.session, self.current_user)
         movements = inventory.list_movements(
             product_id=self.product_combo.currentData(),
             movement_type=self.type_combo.currentData(),
             limit=1000,
         )
-        product_names = {p.id: p.name for p in ProductService(self.session).list()}
+        product_names = {p.id: p.name for p in ProductService(self.session, self.current_user).list()}
         user_names = {
             user.id: user.full_name
             for user in self.session.query(User).all()

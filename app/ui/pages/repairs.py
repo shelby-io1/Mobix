@@ -44,11 +44,12 @@ def _cell(text: str) -> QTableWidgetItem:
 
 
 class RepairsPage(BasePage):
-    def __init__(self, parent=None):
+    def __init__(self, parent=None, current_user=None):
         super().__init__(
             "Repairs",
             "Repair tickets, technicians, parts consumption and profit.",
             parent=parent,
+            current_user=current_user,
         )
         self.session = create_session()
 
@@ -100,14 +101,14 @@ class RepairsPage(BasePage):
         self.technician_combo.blockSignals(True)
         self.technician_combo.clear()
         self.technician_combo.addItem("All technicians", None)
-        for user in RepairService(self.session).technicians():
+        for user in RepairService(self.session, self.current_user).technicians():
             self.technician_combo.addItem(user.full_name, user.id)
         self.technician_combo.blockSignals(False)
 
     def _reload(self) -> None:
         status_value = self.status_combo.currentData()
         status = RepairStatus(status_value) if status_value else None
-        repairs = RepairService(self.session).list(
+        repairs = RepairService(self.session, self.current_user).list(
             search=self.search_edit.text(),
             status=status,
             technician_id=self.technician_combo.currentData(),
@@ -128,7 +129,7 @@ class RepairsPage(BasePage):
             self.table.setItem(row, 9, _cell(format_money(repair.profit)))
             self.table.item(row, 0).setData(Qt.ItemDataRole.UserRole, repair.id)
 
-        summary = RepairService(self.session).summary()
+        summary = RepairService(self.session, self.current_user).summary()
         self.summary_label.setText(
             f"{summary['total']} ticket(s)  |  {summary['pending']} pending  |  "
             f"Revenue {format_money(summary['revenue'])}  |  "
@@ -143,11 +144,11 @@ class RepairsPage(BasePage):
         return item.data(Qt.ItemDataRole.UserRole) if item else None
 
     def _new(self) -> None:
-        dialog = RepairDialog(self)
+        dialog = RepairDialog(self, current_user=self.current_user)
         if not dialog.exec() or dialog.repair_data is None:
             return
         try:
-            RepairService(self.session).create(dialog.repair_data)
+            RepairService(self.session, self.current_user).create(dialog.repair_data)
             self.session.commit()
             self._reload()
         except MobixError as exc:
@@ -158,7 +159,7 @@ class RepairsPage(BasePage):
         repair_id = self._selected_id()
         if repair_id is None:
             return
-        dialog = RepairViewDialog(self, repair_id)
+        dialog = RepairViewDialog(self, repair_id, current_user=self.current_user)
         dialog.exec()
         self.session.expire_all()
         self._reload()

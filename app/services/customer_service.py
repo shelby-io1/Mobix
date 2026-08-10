@@ -85,18 +85,22 @@ class CustomerService(ServiceBase):
         return customer
 
     def get(self, customer_id: int) -> Customer:
+        self.require_permission("CUSTOMERS_VIEW")
         return self.repo.get_or_404(customer_id)
 
     def search(self, term: str, limit: int = 100) -> list[Customer]:
+        self.require_permission("CUSTOMERS_VIEW")
         if not term.strip():
             return list(self.repo.list_all(limit=limit))
         return self.repo.search(term, limit)
 
     def list(self, include_inactive: bool = False) -> list[Customer]:
+        self.require_permission("CUSTOMERS_VIEW")
         customers = list(self.repo.list_all())
         return customers if include_inactive else [c for c in customers if c.active]
 
     def count(self) -> int:
+        self.require_permission("CUSTOMERS_VIEW")
         return self.repo.count()
 
     def deactivate(self, customer_id: int) -> Customer:
@@ -116,6 +120,7 @@ class CustomerService(ServiceBase):
     # ---- Credit / receivables ----
     def outstanding(self, customer_id: int) -> float:
         """Total unpaid balance for a customer across active sales."""
+        self.require_permission("CUSTOMERS_VIEW")
         amount = self.session.scalar(
             select(func.coalesce(func.sum(Sale.balance), 0)).where(
                 Sale.customer_id == customer_id,
@@ -126,6 +131,7 @@ class CustomerService(ServiceBase):
 
     def outstanding_map(self) -> dict[int, float]:
         """Customer_id -> outstanding balance (only customers with debt)."""
+        self.require_permission("CUSTOMERS_VIEW")
         rows = self.session.execute(
             select(Sale.customer_id, func.coalesce(func.sum(Sale.balance), 0))
             .where(
@@ -138,6 +144,7 @@ class CustomerService(ServiceBase):
         return {int(row[0]): float(row[1] or 0) for row in rows}
 
     def total_receivables(self) -> float:
+        self.require_permission("CUSTOMERS_VIEW")
         total = self.session.scalar(
             select(func.coalesce(func.sum(Sale.balance), 0)).where(
                 Sale.status != SaleStatus.VOIDED,
@@ -146,6 +153,7 @@ class CustomerService(ServiceBase):
         return float(total or 0)
 
     def summary(self, customer_id: int) -> CustomerSummary:
+        self.require_permission("CUSTOMERS_VIEW")
         sales = list(
             self.sale_repo.list_filtered(customer_id=customer_id, limit=1000)
         )
@@ -162,9 +170,11 @@ class CustomerService(ServiceBase):
         )
 
     def purchase_history(self, customer_id: int, limit: int = 200) -> list[Sale]:
+        self.require_permission("CUSTOMERS_VIEW")
         return self.sale_repo.list_filtered(customer_id=customer_id, limit=limit)
 
     def payment_history(self, customer_id: int, limit: int = 200) -> list[Payment]:
+        self.require_permission("CUSTOMERS_VIEW")
         return self.payment_repo.for_customer(customer_id, limit)
 
     def record_payment(

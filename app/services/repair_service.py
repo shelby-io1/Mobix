@@ -124,6 +124,7 @@ class RepairService(ServiceBase):
 
     # ---- Read side ----
     def get(self, repair_id: int) -> Repair:
+        self.require_permission("REPAIRS_VIEW")
         return self.repo.get_or_404(repair_id)
 
     def list(
@@ -134,11 +135,13 @@ class RepairService(ServiceBase):
         start: datetime | None = None,
         end: datetime | None = None,
     ) -> list[Repair]:
+        self.require_permission("REPAIRS_VIEW")
         return self.repo.list_filtered(
             search, status, technician_id, start, end
         )
 
     def technicians(self):
+        self.require_permission("REPAIRS_VIEW")
         return self.repo.list_technicians()
 
     def profit(self, repair: Repair) -> float:
@@ -315,6 +318,7 @@ class RepairService(ServiceBase):
 
     # ---- Summary ----
     def summary(self) -> dict:
+        self.require_permission("REPAIRS_VIEW")
         rows = list(self.session.scalars(select(Repair)).all())
         by_status: dict[str, int] = {}
         revenue = 0.0

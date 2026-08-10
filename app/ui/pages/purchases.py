@@ -53,15 +53,16 @@ def _make_table(columns: list[str]) -> QTableWidget:
 
 
 class NewPurchasePage(BasePage):
-    def __init__(self, parent=None):
+    def __init__(self, parent=None, current_user=None):
         super().__init__(
             "New Purchase",
             "Record a purchase from a supplier. Stock is added automatically.",
             parent=parent,
+            current_user=current_user,
         )
         self.session = create_session()
-        self.service = PurchaseService(self.session)
-        self._products = ProductService(self.session).list()
+        self.service = PurchaseService(self.session, current_user)
+        self._products = ProductService(self.session, current_user).list()
         self._product_type = {p.id: p.product_type for p in self._products}
         self._row_units: dict[QPushButton, list] = {}
 
@@ -140,7 +141,7 @@ class NewPurchasePage(BasePage):
     def _reload_suppliers(self) -> None:
         self.supplier_combo.clear()
         self.supplier_combo.addItem("— No supplier —", None)
-        for supplier in SupplierService(self.session).list():
+        for supplier in SupplierService(self.session, self.current_user).list():
             self.supplier_combo.addItem(supplier.name, supplier.id)
 
     def _add_row(self) -> None:
@@ -324,14 +325,14 @@ class NewPurchasePage(BasePage):
         self._update_totals()
 
     def on_show(self) -> None:
-        self._products = ProductService(self.session).list()
+        self._products = ProductService(self.session, self.current_user).list()
         self._product_type = {p.id: p.product_type for p in self._products}
         self._reload_suppliers()
 
 
 class PurchasesHistoryPage(BasePage):
-    def __init__(self, parent=None):
-        super().__init__("Purchase History", "All purchases and their payment status.", parent=parent)
+    def __init__(self, parent=None, current_user=None):
+        super().__init__("Purchase History", "All purchases and their payment status.", parent=parent, current_user=current_user)
         self.session = create_session()
 
         toolbar = QHBoxLayout()
@@ -369,12 +370,12 @@ class PurchasesHistoryPage(BasePage):
         self.supplier_combo.blockSignals(True)
         self.supplier_combo.clear()
         self.supplier_combo.addItem("All suppliers", None)
-        for supplier in SupplierService(self.session).list(include_inactive=True):
+        for supplier in SupplierService(self.session, self.current_user).list(include_inactive=True):
             self.supplier_combo.addItem(supplier.name, supplier.id)
         self.supplier_combo.blockSignals(False)
 
     def _reload(self) -> None:
-        purchases = PurchaseService(self.session).list_purchases(
+        purchases = PurchaseService(self.session, self.current_user).list_purchases(
             search=self.search_edit.text(),
             supplier_id=self.supplier_combo.currentData(),
             status=self.status_combo.currentData(),
@@ -402,7 +403,7 @@ class PurchasesHistoryPage(BasePage):
         purchase_id = self._selected_id()
         if purchase_id is None:
             return
-        dialog = PurchaseViewDialog(self, purchase_id)
+        dialog = PurchaseViewDialog(self, purchase_id, current_user=self.current_user)
         dialog.exec()
         self.session.expire_all()
         self._reload()

@@ -43,11 +43,12 @@ def _cell(text: str) -> QTableWidgetItem:
 
 
 class CreditPage(BasePage):
-    def __init__(self, parent=None):
+    def __init__(self, parent=None, current_user=None):
         super().__init__(
             "Credit / Receivables",
             "Outstanding customer balances and payment collection.",
             parent=parent,
+            current_user=current_user,
         )
         self.session = create_session()
 
@@ -82,7 +83,7 @@ class CreditPage(BasePage):
         self._reload()
 
     def _reload(self) -> None:
-        service = CustomerService(self.session)
+        service = CustomerService(self.session, self.current_user)
         balances = service.outstanding_map()
         customers = [
             c for c in service.search(self.search_edit.text()) if c.id in balances
@@ -134,13 +135,13 @@ class CreditPage(BasePage):
         if customer_id is None:
             show_info(self, "Select customer", "Select a customer to receive a payment from.")
             return
-        service = CustomerService(self.session)
+        service = CustomerService(self.session, self.current_user)
         customer = service.get(customer_id)
         outstanding = service.outstanding(customer_id)
         if outstanding <= 0:
             show_info(self, "No balance", "This customer has no outstanding balance.")
             return
-        dialog = PaymentDialog(self, max_amount=outstanding, title=f"Receive payment — {customer.name}")
+        dialog = PaymentDialog(self, max_amount=outstanding, title=f"Receive payment â€” {customer.name}")
         if not dialog.exec():
             return
         try:
@@ -167,7 +168,7 @@ class CreditPage(BasePage):
         if customer_id is None:
             show_info(self, "Select customer", "Select a customer to redeem store credit for.")
             return
-        service = CustomerService(self.session)
+        service = CustomerService(self.session, self.current_user)
         customer = service.get(customer_id)
         credit = service.store_credit_balance(customer_id)
         outstanding = service.outstanding(customer_id)
@@ -181,7 +182,7 @@ class CreditPage(BasePage):
         dialog = PaymentDialog(
             self,
             max_amount=min(credit, outstanding),
-            title=f"Redeem store credit — {customer.name}",
+            title=f"Redeem store credit â€” {customer.name}",
         )
         if not dialog.exec():
             return

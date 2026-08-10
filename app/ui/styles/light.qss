@@ -36,32 +36,50 @@ QWidget {
     font-size: 11px;
 }
 
-#navList {
+#navScroll {
     background-color: transparent;
     border: none;
-    outline: none;
-    padding: 6px;
 }
 
-#navList::item {
-    color: #475467;
-    padding: 9px 12px;
+#navSectionButton {
+    background-color: transparent;
+    border: none;
+    color: #1A202C;
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 1px;
+    text-align: left;
+    padding: 10px 8px 4px 8px;
+    margin-top: 8px;
+}
+
+#navSectionButton:hover {
+    color: #1A202C;
+}
+
+#navButton {
+    background-color: transparent;
+    border: none;
     border-radius: 8px;
-    margin: 1px 0;
+    color: #475467;
+    font-size: 13px;
+    text-align: left;
+    padding: 9px 12px;
+    margin: 1px 4px 1px 10px;
 }
 
-#navList::item:hover {
+#navButton:hover {
     background-color: #F2F4F8;
     color: #1A202C;
 }
 
-#navList::item:selected {
+#navButton:checked {
     background-color: #EAF0FE;
     color: #2E5EE0;
     font-weight: 600;
 }
 
-#navList::item:selected:hover {
+#navButton:checked:hover {
     background-color: #DFE9FD;
 }
 

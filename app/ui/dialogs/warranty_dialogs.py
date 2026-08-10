@@ -49,7 +49,7 @@ def _cell(text: str) -> QTableWidgetItem:
 class WarrantyDialog(BaseDialog):
     """Register a warranty manually."""
 
-    def __init__(self, parent=None, warranty_id: int | None = None):
+    def __init__(self, parent=None, warranty_id: int | None = None, current_user=None):
         super().__init__(
             "Edit Warranty" if warranty_id else "New Warranty",
             parent,
@@ -57,6 +57,7 @@ class WarrantyDialog(BaseDialog):
             minimum_width=520,
         )
         self.session = create_session()
+        self.current_user = current_user
         self.warranty_id = warranty_id
         self.warranty_data: WarrantyData | None = None
 
@@ -68,7 +69,7 @@ class WarrantyDialog(BaseDialog):
         self.customer_combo.addItem("Walk-in (no customer)", None)
         from ...services.customer_service import CustomerService
 
-        for customer in CustomerService(self.session).list():
+        for customer in CustomerService(self.session, self.current_user).list():
             self.customer_combo.addItem(customer.name, customer.id)
         self.start_date = QDateEdit()
         self.start_date.setCalendarPopup(True)
@@ -90,13 +91,13 @@ class WarrantyDialog(BaseDialog):
             self._load(warranty_id)
 
     def _load_products(self) -> None:
-        products = ProductService(self.session).list_filtered(limit=1000)
+        products = ProductService(self.session, self.current_user).list_filtered(limit=1000)
         self.product_combo.clear()
         for product in products:
             self.product_combo.addItem(f"{product.name} ({product.sku})", product.id)
 
     def _load(self, warranty_id: int) -> None:
-        warranty = WarrantyService(self.session).get(warranty_id)
+        warranty = WarrantyService(self.session, self.current_user).get(warranty_id)
         idx = self.product_combo.findData(warranty.product_id)
         self.product_combo.setCurrentIndex(idx if idx >= 0 else 0)
         customer_idx = self.customer_combo.findData(warranty.customer_id)
@@ -130,11 +131,11 @@ class WarrantyDialog(BaseDialog):
 class WarrantyViewDialog(BaseDialog):
     """Warranty detail with claims and resolution actions."""
 
-    def __init__(self, parent=None, warranty_id: int = 0):
+    def __init__(self, parent=None, warranty_id: int = 0, current_user=None):
         super().__init__("Warranty Details", parent, ok_text="Close", minimum_width=760)
         self.warranty_id = warranty_id
         self.session = create_session()
-        self.service = WarrantyService(self.session)
+        self.service = WarrantyService(self.session, current_user)
 
         self.detail = QLabel("-")
         self.detail.setWordWrap(True)

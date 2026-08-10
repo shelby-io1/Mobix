@@ -33,15 +33,14 @@ def _chart_colors() -> tuple[str, str]:
 
 
 class DashboardPage(BasePage):
-    def __init__(self, parent=None):
+    def __init__(self, parent=None, current_user=None):
         super().__init__(
             "Dashboard",
             "Real-time business overview, computed live from the database.",
             parent=parent,
+            current_user=current_user,
         )
 
-        row = QHBoxLayout()
-        row.setSpacing(16)
         self.card_today_sales = StatCard("Today's sales")
         self.card_today_revenue = StatCard("Today's revenue")
         self.card_today_profit = StatCard("Today's profit")
@@ -50,45 +49,51 @@ class DashboardPage(BasePage):
         self.card_receivables = StatCard("Receivables")
         self.card_register = StatCard("Cash register")
         self.card_products = StatCard("Products / units")
-        for card in (
-            self.card_today_sales,
-            self.card_today_revenue,
-            self.card_today_profit,
-            self.card_today_expenses,
-            self.card_low_stock,
-            self.card_receivables,
-            self.card_register,
-            self.card_products,
+        for group in (
+            (
+                self.card_today_sales,
+                self.card_today_revenue,
+                self.card_today_profit,
+                self.card_today_expenses,
+            ),
+            (
+                self.card_low_stock,
+                self.card_receivables,
+                self.card_register,
+                self.card_products,
+            ),
         ):
-            row.addWidget(card)
-        row.addStretch(1)
-        self.content_layout.addLayout(row)
+            row = QHBoxLayout()
+            row.setSpacing(16)
+            for card in group:
+                row.addWidget(card, 1)
+            self.content_layout.addLayout(row)
 
         if PYQTGRAPH_AVAILABLE:
-            chart_row = QHBoxLayout()
-            chart_row.setSpacing(16)
-
             self.trend_plot, self.trend_label = self._make_chart(
                 "Sales trend — last 14 days"
             )
             self.products_plot, self.products_label = self._make_chart(
                 "Top products (revenue)"
             )
-            chart_row.addWidget(self._chart_frame(self.trend_label, self.trend_plot), 3)
-            chart_row.addWidget(self._chart_frame(self.products_label, self.products_plot), 2)
-            self.content_layout.addLayout(chart_row)
-
-            chart_row2 = QHBoxLayout()
-            chart_row2.setSpacing(16)
             self.categories_plot, self.categories_label = self._make_chart(
                 "Sales by category"
             )
             self.payments_plot, self.payments_label = self._make_chart(
                 "Sales by payment method"
             )
-            chart_row2.addWidget(self._chart_frame(self.categories_label, self.categories_plot), 1)
-            chart_row2.addWidget(self._chart_frame(self.payments_label, self.payments_plot), 1)
-            self.content_layout.addLayout(chart_row2)
+            self.content_layout.addWidget(
+                self._chart_frame(self.trend_label, self.trend_plot)
+            )
+            self.content_layout.addWidget(
+                self._chart_frame(self.products_label, self.products_plot)
+            )
+            self.content_layout.addWidget(
+                self._chart_frame(self.categories_label, self.categories_plot)
+            )
+            self.content_layout.addWidget(
+                self._chart_frame(self.payments_label, self.payments_plot)
+            )
         else:
             note = EmptyState(
                 "Charts unavailable",
@@ -152,8 +157,8 @@ class DashboardPage(BasePage):
     def _refresh(self) -> None:
         session = create_session()
         try:
-            service = ReportService(session)
-            symbol = SettingsService(session).get("currency_symbol", "Rs.")
+            service = ReportService(session, self.current_user)
+            symbol = SettingsService(session, self.current_user).get("currency_symbol", "Rs.")
             k = service.kpis()
 
             self.card_today_sales.set_value(format_int(k["today_sales"]))

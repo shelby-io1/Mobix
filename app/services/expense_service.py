@@ -75,6 +75,7 @@ class ExpenseService(ServiceBase):
         start: datetime | None = None,
         end: datetime | None = None,
     ) -> list[Expense]:
+        self.require_permission("EXPENSES_VIEW")
         return self.repo.list_filtered(search, category, start, end)
 
     def summary(
@@ -82,6 +83,7 @@ class ExpenseService(ServiceBase):
         start: datetime | None = None,
         end: datetime | None = None,
     ) -> dict:
+        self.require_permission("EXPENSES_VIEW")
         rows = self.repo.summary(start, end)
         return {
             "by_category": dict(rows),

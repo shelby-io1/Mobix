@@ -108,11 +108,11 @@ class PaymentDialog(BaseDialog):
 
 
 class PurchaseViewDialog(BaseDialog):
-    def __init__(self, parent: QWidget | None, purchase_id: int):
+    def __init__(self, parent: QWidget | None, purchase_id: int, current_user=None):
         super().__init__("Purchase Details", parent, ok_text="Close", minimum_width=780)
         self.purchase_id = purchase_id
         self.session = create_session()
-        self.service = PurchaseService(self.session)
+        self.service = PurchaseService(self.session, current_user)
 
         self.detail = QWidget()
         self.detail_layout = QVBoxLayout(self.detail)
@@ -179,7 +179,7 @@ class PurchaseViewDialog(BaseDialog):
 
         items = _make_table(["Product", "Qty", "Cost", "Line total"])
         for item in purchase.items:
-            product = ProductService(self.session).get(item.product_id)
+            product = ProductService(self.session, self.current_user).get(item.product_id)
             self._append(items, [
                 product.name,
                 str(item.quantity),

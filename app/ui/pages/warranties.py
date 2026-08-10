@@ -47,11 +47,12 @@ def _cell(text: str) -> QTableWidgetItem:
 
 
 class WarrantiesPage(BasePage):
-    def __init__(self, parent=None):
+    def __init__(self, parent=None, current_user=None):
         super().__init__(
             "Warranty Claims",
             "Warranty tracking, expirations and service claims.",
             parent=parent,
+            current_user=current_user,
         )
         self.session = create_session()
 
@@ -100,7 +101,7 @@ class WarrantiesPage(BasePage):
     def _reload(self) -> None:
         status_value = self.status_combo.currentData()
         status = WarrantyStatus(status_value) if status_value else None
-        warranties = WarrantyService(self.session).list(
+        warranties = WarrantyService(self.session, self.current_user).list(
             search=self.search_edit.text(),
             status=status,
             expiring_within_days=30 if self.expiring_check.isChecked() else None,
@@ -139,11 +140,11 @@ class WarrantiesPage(BasePage):
         return item.data(Qt.ItemDataRole.UserRole) if item else None
 
     def _new(self) -> None:
-        dialog = WarrantyDialog(self)
+        dialog = WarrantyDialog(self, current_user=self.current_user)
         if not dialog.exec() or dialog.warranty_data is None:
             return
         try:
-            WarrantyService(self.session).create(dialog.warranty_data)
+            WarrantyService(self.session, self.current_user).create(dialog.warranty_data)
             self.session.commit()
             self._reload()
         except MobixError as exc:
@@ -154,7 +155,7 @@ class WarrantiesPage(BasePage):
         warranty_id = self._selected_id()
         if warranty_id is None:
             return
-        dialog = WarrantyViewDialog(self, warranty_id)
+        dialog = WarrantyViewDialog(self, warranty_id, current_user=self.current_user)
         dialog.exec()
         self.session.expire_all()
         self._reload()

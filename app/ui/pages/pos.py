@@ -53,17 +53,18 @@ class CartRow:
 
 
 class PosPage(BasePage):
-    def __init__(self, parent=None):
+    def __init__(self, parent=None, current_user=None):
         super().__init__(
             "Point of Sale",
             "Search products, build a cart and complete the sale.",
             parent=parent,
+            current_user=current_user,
         )
         self.session = create_session()
-        self.service = SaleService(self.session)
-        self.products_service = ProductService(self.session)
-        self.customers_service = CustomerService(self.session)
-        self.settings = SettingsService(self.session)
+        self.service = SaleService(self.session, self.current_user)
+        self.products_service = ProductService(self.session, self.current_user)
+        self.customers_service = CustomerService(self.session, self.current_user)
+        self.settings = SettingsService(self.session, self.current_user)
         self._stock: dict[int, int] = {}
         self._serialized: dict[int, bool] = {}
         self._cart_rows: list[CartRow] = []

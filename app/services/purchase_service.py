@@ -239,6 +239,7 @@ class PurchaseService(ServiceBase):
 
     # ---- Read side ----
     def get_purchase(self, purchase_id: int) -> Purchase:
+        self.require_permission("PURCHASES_VIEW")
         return self.repo.get_or_404(purchase_id)
 
     def list_purchases(
@@ -250,6 +251,7 @@ class PurchaseService(ServiceBase):
         end: datetime | None = None,
         limit: int = 500,
     ) -> list[Purchase]:
+        self.require_permission("PURCHASES_VIEW")
         return self.repo.list_filtered(
             search, supplier_id, status, start, end, limit
         )

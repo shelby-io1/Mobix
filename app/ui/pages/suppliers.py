@@ -41,8 +41,8 @@ def _row(text: str) -> QTableWidgetItem:
 
 
 class SuppliersPage(BasePage):
-    def __init__(self, parent=None):
-        super().__init__("Suppliers", "Manage suppliers and track their balances.", parent=parent)
+    def __init__(self, parent=None, current_user=None):
+        super().__init__("Suppliers", "Manage suppliers and track their balances.", parent=parent, current_user=current_user)
         self.session = create_session()
 
         toolbar = QHBoxLayout()
@@ -73,7 +73,7 @@ class SuppliersPage(BasePage):
         self._reload()
 
     def _reload(self) -> None:
-        service = SupplierService(self.session)
+        service = SupplierService(self.session, self.current_user)
         suppliers = service.list(self.search_edit.text(), include_inactive=True)
         balances = service.outstanding()
         purchases = service.repo.purchase_count()
@@ -98,7 +98,7 @@ class SuppliersPage(BasePage):
         return item.data(Qt.ItemDataRole.UserRole) if item else None
 
     def _add(self) -> None:
-        dialog = SupplierDialog(self)
+        dialog = SupplierDialog(self, current_user=self.current_user)
         if dialog.exec():
             self.session.commit()
             self._reload()
@@ -107,7 +107,7 @@ class SuppliersPage(BasePage):
         supplier_id = self._selected_id()
         if supplier_id is None:
             return
-        dialog = SupplierDialog(self, supplier_id=supplier_id)
+        dialog = SupplierDialog(self, supplier_id=supplier_id, current_user=self.current_user)
         if dialog.exec():
             self.session.commit()
             self._reload()
@@ -116,7 +116,7 @@ class SuppliersPage(BasePage):
         supplier_id = self._selected_id()
         if supplier_id is None:
             return
-        service = SupplierService(self.session)
+        service = SupplierService(self.session, self.current_user)
         supplier = service.get(supplier_id)
         if supplier.active:
             if not confirm(

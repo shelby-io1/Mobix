@@ -60,11 +60,17 @@ class ServiceBase:
         """Raise if the current user's role lacks the given permission."""
         if self.current_user is None:
             return
-        user = self.session.get(User, self.current_user.id)
-        if user is None or not user.active:
-            raise PermissionDeniedError("Inactive or unknown user.")
-        permissions = {p.code for p in user.role.permissions} if user.role else set()
-        if code not in permissions:
+        if not self.has_permission(code):
             raise PermissionDeniedError(
                 f"You do not have permission to perform this action ({code})."
             )
+
+    def has_permission(self, code: str) -> bool:
+        """True when the current user's role grants ``code`` (None user = True)."""
+        if self.current_user is None:
+            return True
+        user = self.session.get(User, self.current_user.id)
+        if user is None or not user.active:
+            return False
+        permissions = {p.code for p in user.role.permissions} if user.role else set()
+        return code in permissions

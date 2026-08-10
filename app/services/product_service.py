@@ -93,9 +93,11 @@ class ProductService(ServiceBase):
         return product
 
     def get(self, product_id: int) -> Product:
+        self.require_permission("PRODUCTS_VIEW")
         return self.repo.get_or_404(product_id)
 
     def get_details(self, product_id: int) -> ProductDetails:
+        self.require_permission("PRODUCTS_VIEW")
         product = self.repo.get_or_404(product_id)
         stock = self.inventory.stock_for_product(product)
         units_in_stock = (
@@ -106,9 +108,11 @@ class ProductService(ServiceBase):
         return ProductDetails(product=product, stock=stock, units_in_stock=units_in_stock)
 
     def search(self, term: str) -> list[Product]:
+        self.require_permission("PRODUCTS_VIEW")
         return self.repo.search(term)
 
     def list(self) -> list[Product]:
+        self.require_permission("PRODUCTS_VIEW")
         return list(self.repo.list_all())
 
     def list_filtered(
@@ -120,6 +124,7 @@ class ProductService(ServiceBase):
         include_inactive: bool = False,
         limit: int = 500,
     ) -> list[Product]:
+        self.require_permission("PRODUCTS_VIEW")
         stmt = select(Product).outerjoin(Product.brand)
         if search.strip():
             term = f"%{search.strip()}%"
@@ -142,6 +147,7 @@ class ProductService(ServiceBase):
         return list(self.session.scalars(stmt).all())
 
     def count(self) -> int:
+        self.require_permission("PRODUCTS_VIEW")
         return self.repo.count()
 
     def deactivate(self, product_id: int) -> Product:

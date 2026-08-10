@@ -23,6 +23,7 @@ class CategoryService(ServiceBase):
             raise DuplicateError(f"Category '{name}' already exists.")
 
     def create(self, name: str, description: str = "") -> Category:
+        self.require_permission("PRODUCTS_MANAGE")
         self._validate(name)
         category = Category(name=name.strip(), description=description.strip() or None)
         self.repo.add(category)
@@ -33,6 +34,7 @@ class CategoryService(ServiceBase):
         return category
 
     def update(self, category_id: int, name: str, description: str = "") -> Category:
+        self.require_permission("PRODUCTS_MANAGE")
         category = self.repo.get_or_404(category_id)
         self._validate(name, category_id)
         category.name = name.strip()
@@ -41,18 +43,22 @@ class CategoryService(ServiceBase):
         return category
 
     def get(self, category_id: int) -> Category:
+        self.require_permission("PRODUCTS_VIEW")
         return self.repo.get_or_404(category_id)
 
     def list(self, search: str = "") -> list[Category]:
+        self.require_permission("PRODUCTS_VIEW")
         return self.repo.search(search)
 
     def deactivate(self, category_id: int) -> Category:
+        self.require_permission("PRODUCTS_MANAGE")
         category = self.repo.get_or_404(category_id)
         category.active = False
         self.session.flush()
         return category
 
     def activate(self, category_id: int) -> Category:
+        self.require_permission("PRODUCTS_MANAGE")
         category = self.repo.get_or_404(category_id)
         category.active = True
         self.session.flush()

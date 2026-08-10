@@ -12,11 +12,12 @@ from .base import BaseDialog, show_error
 
 
 class CategoryDialog(BaseDialog):
-    def __init__(self, parent=None, category_id: int | None = None):
+    def __init__(self, parent=None, category_id: int | None = None, current_user=None):
         title = "Edit Category" if category_id else "New Category"
         super().__init__(title, parent, ok_text="Save", minimum_width=460)
         self.category_id = category_id
         self.session = create_session()
+        self.current_user = current_user
 
         form = QFormLayout()
         form.setSpacing(10)
@@ -28,12 +29,12 @@ class CategoryDialog(BaseDialog):
         self.content_layout.addLayout(form)
 
         if category_id is not None:
-            category = CategoryService(self.session).get(category_id)
+            category = CategoryService(self.session, self.current_user).get(category_id)
             self.name_edit.setText(category.name)
             self.description_edit.setPlainText(category.description or "")
 
     def ok(self) -> bool:
-        service = CategoryService(self.session)
+        service = CategoryService(self.session, self.current_user)
         try:
             if self.category_id is None:
                 service.create(
@@ -55,11 +56,12 @@ class CategoryDialog(BaseDialog):
 
 
 class BrandDialog(BaseDialog):
-    def __init__(self, parent=None, brand_id: int | None = None):
+    def __init__(self, parent=None, brand_id: int | None = None, current_user=None):
         title = "Edit Brand" if brand_id else "New Brand"
         super().__init__(title, parent, ok_text="Save", minimum_width=460)
         self.brand_id = brand_id
         self.session = create_session()
+        self.current_user = current_user
 
         form = QFormLayout()
         form.setSpacing(10)
@@ -71,12 +73,12 @@ class BrandDialog(BaseDialog):
         self.content_layout.addLayout(form)
 
         if brand_id is not None:
-            brand = BrandService(self.session).get(brand_id)
+            brand = BrandService(self.session, self.current_user).get(brand_id)
             self.name_edit.setText(brand.name)
             self.description_edit.setPlainText(brand.description or "")
 
     def ok(self) -> bool:
-        service = BrandService(self.session)
+        service = BrandService(self.session, self.current_user)
         try:
             if self.brand_id is None:
                 service.create(

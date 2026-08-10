@@ -52,12 +52,12 @@ class OpenSessionDialog(BaseDialog):
 
 
 class CloseSessionDialog(BaseDialog):
-    def __init__(self, session: CashRegisterSession, parent: QWidget | None = None):
+    def __init__(self, session: CashRegisterSession, parent: QWidget | None = None, current_user=None):
         super().__init__("Close Cash Register", parent, ok_text="Close register", minimum_width=460)
         self.session = create_session()
         self.actual: float | None = None
 
-        expected = CashRegisterService(self.session).expected_closing(session)
+        expected = CashRegisterService(self.session, current_user).expected_closing(session)
 
         form = QFormLayout()
         form.setSpacing(10)

@@ -33,3 +33,9 @@ def format_date(value: date | datetime | None) -> str:
     if value is None:
         return "-"
     return value.strftime("%d %b %Y")
+
+
+def format_datetime(value: datetime | None) -> str:
+    if value is None:
+        return "-"
+    return value.strftime("%d %b %Y  %I:%M:%S %p")

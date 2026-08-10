@@ -286,9 +286,11 @@ class SaleService(ServiceBase):
 
     # ---- Read side ----
     def get_sale(self, sale_id: int) -> Sale:
+        self.require_permission("SALES_VIEW")
         return self.repo.get_or_404(sale_id)
 
     def by_invoice(self, invoice_number: str) -> Sale | None:
+        self.require_permission("SALES_VIEW")
         return self.repo.by_invoice(invoice_number)
 
     def list_sales(
@@ -300,6 +302,7 @@ class SaleService(ServiceBase):
         end: datetime | None = None,
         limit: int = 500,
     ) -> list[Sale]:
+        self.require_permission("SALES_VIEW")
         return self.repo.list_filtered(
             search, customer_id, status, start, end, limit
         )

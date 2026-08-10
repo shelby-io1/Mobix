@@ -85,6 +85,7 @@ class ReturnService(ServiceBase):
 
     # ---- Read side ----
     def get_return(self, return_id: int) -> Return:
+        self.require_permission("RETURNS_CREATE")
         return self.repo.get_or_404(return_id)
 
     def list_returns(
@@ -95,11 +96,13 @@ class ReturnService(ServiceBase):
         end: datetime | None = None,
         limit: int = 500,
     ) -> list[Return]:
+        self.require_permission("RETURNS_CREATE")
         return self.repo.list_filtered(search, customer_id, start, end, limit)
 
     def returnable_items(self, sale_id: int) -> list[tuple[SaleItem, int, Product | None, object | None]]:
         """Return (sale_item, remaining_qty, product, unit) for items that can
         still be returned."""
+        self.require_permission("RETURNS_CREATE")
         sale = self.sale_repo.get_or_404(sale_id)
         prior = self.repo.returned_quantities(sale.id)
         result: list[tuple[SaleItem, int, Product | None, object | None]] = []

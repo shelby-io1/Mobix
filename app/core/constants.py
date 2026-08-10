@@ -109,6 +109,30 @@ ROLE_PERMISSIONS: dict[str, list[str]] = {
     ],
 }
 
+# Navigation module -> required permission code (sidebar filtering) ------------
+NAV_PERMISSIONS: dict[str, str] = {
+    "dashboard": "DASHBOARD_VIEW",
+    "pos": "POS_ACCESS",
+    "sales_history": "SALES_VIEW",
+    "returns": "RETURNS_CREATE",
+    "products": "PRODUCTS_VIEW",
+    "stock": "INVENTORY_VIEW",
+    "imei": "INVENTORY_VIEW",
+    "movements": "INVENTORY_VIEW",
+    "purchases_new": "PURCHASES_CREATE",
+    "purchases_history": "PURCHASES_VIEW",
+    "suppliers": "SUPPLIERS_VIEW",
+    "customers": "CUSTOMERS_VIEW",
+    "credit": "CUSTOMERS_VIEW",
+    "repairs": "REPAIRS_VIEW",
+    "warranty": "WARRANTY_VIEW",
+    "expenses": "EXPENSES_VIEW",
+    "cash_register": "CASH_REGISTER_VIEW",
+    "reports": "REPORTS_VIEW",
+    "employees": "EMPLOYEES_MANAGE",
+    "settings": "SETTINGS_MANAGE",
+}
+
 # Audit action codes ----------------------------------------------------------
 AUDIT_SALE_CREATED = "SALE_CREATED"
 AUDIT_SALE_VOIDED = "SALE_VOIDED"
@@ -130,3 +154,13 @@ AUDIT_REPAIR_STATUS_CHANGED = "REPAIR_STATUS_CHANGED"
 AUDIT_REPAIR_COMPLETED = "REPAIR_COMPLETED"
 AUDIT_CASH_REGISTER_OPENED = "CASH_REGISTER_OPENED"
 AUDIT_CASH_REGISTER_CLOSED = "CASH_REGISTER_CLOSED"
+AUDIT_LOGIN = "LOGIN"
+AUDIT_LOGOUT = "LOGOUT"
+AUDIT_USER_UPDATED = "USER_UPDATED"
+AUDIT_USER_ACTIVATED = "USER_ACTIVATED"
+AUDIT_USER_DEACTIVATED = "USER_DEACTIVATED"
+AUDIT_PASSWORD_CHANGED = "PASSWORD_CHANGED"
+AUDIT_ROLE_CREATED = "ROLE_CREATED"
+AUDIT_ROLE_UPDATED = "ROLE_UPDATED"
+AUDIT_ROLE_DELETED = "ROLE_DELETED"
+AUDIT_PERMISSIONS_CHANGED = "PERMISSIONS_CHANGED"

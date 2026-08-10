@@ -38,11 +38,12 @@ from .sale_dialogs import UnitSelectionDialog
 class ReturnDialog(BaseDialog):
     """Create a return (cash / store credit) or an exchange."""
 
-    def __init__(self, parent=None):
+    def __init__(self, parent=None, current_user=None):
         super().__init__("New Return", parent, ok_text="Process return", minimum_width=760)
         self.session = create_session()
-        self.service = ReturnService(self.session)
-        self.sales = SaleService(self.session)
+        self.current_user = current_user
+        self.service = ReturnService(self.session, current_user)
+        self.sales = SaleService(self.session, current_user)
         self.return_data: ReturnData | None = None
         self.exchange_items: list[ExchangeItemData] = []
 
@@ -135,7 +136,7 @@ class ReturnDialog(BaseDialog):
 
     # ---- Initialization ----
     def _load_products(self) -> None:
-        self.exchange_products = ProductService(self.session).list_filtered(limit=1000)
+        self.exchange_products = ProductService(self.session, self.current_user).list_filtered(limit=1000)
         self.exchange_product_combo.blockSignals(True)
         for product in self.exchange_products:
             self.exchange_product_combo.addItem(
@@ -372,11 +373,11 @@ class ReturnDialog(BaseDialog):
 
 
 class ReturnViewDialog(BaseDialog):
-    def __init__(self, parent: QWidget | None, return_id: int):
+    def __init__(self, parent: QWidget | None, return_id: int, current_user=None):
         super().__init__("Return Details", parent, ok_text="Close", minimum_width=760)
         self.return_id = return_id
         self.session = create_session()
-        self.service = ReturnService(self.session)
+        self.service = ReturnService(self.session, current_user)
         ret = self.service.get_return(return_id)
         self.heading.setText(f"Return {ret.return_number}")
 

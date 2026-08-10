@@ -48,11 +48,12 @@ def _cell(text: str, align_right: bool = False) -> QTableWidgetItem:
 
 
 class CashRegisterPage(BasePage):
-    def __init__(self, parent=None):
+    def __init__(self, parent=None, current_user=None):
         super().__init__(
             "Cash Register",
             "Open the day's register, record cash movements and close with variance.",
             parent=parent,
+            current_user=current_user,
         )
         self.session = create_session()
         self._current_session_id: int | None = None
@@ -95,7 +96,7 @@ class CashRegisterPage(BasePage):
         self._reload()
 
     def _reload(self) -> None:
-        service = CashRegisterService(self.session)
+        service = CashRegisterService(self.session, self.current_user)
         current = service.current_session()
         if current is not None:
             expected = service.expected_closing(current)
@@ -147,7 +148,7 @@ class CashRegisterPage(BasePage):
         session_id = self._selected_session_id() or self._current_session_id
         if session_id is None:
             return
-        transactions = CashRegisterService(self.session).transactions(session_id)
+        transactions = CashRegisterService(self.session, self.current_user).transactions(session_id)
         self.transactions_table.setRowCount(len(transactions))
         for row, txn in enumerate(transactions):
             self.transactions_table.setItem(row, 0, _cell(format_date(txn.created_at)))
@@ -168,7 +169,7 @@ class CashRegisterPage(BasePage):
         if not dialog.exec() or dialog.open_data is None:
             return
         try:
-            CashRegisterService(self.session).open_session(
+            CashRegisterService(self.session, self.current_user).open_session(
                 opening_cash=dialog.open_data.opening_cash,
                 notes=dialog.open_data.notes,
             )
@@ -179,11 +180,11 @@ class CashRegisterPage(BasePage):
             show_error(self, "Open failed", str(exc))
 
     def _close_session(self) -> None:
-        service = CashRegisterService(self.session)
+        service = CashRegisterService(self.session, self.current_user)
         current = service.current_session()
         if current is None:
             return
-        dialog = CloseSessionDialog(current, self)
+        dialog = CloseSessionDialog(current, self, current_user=self.current_user)
         if not dialog.exec() or dialog.actual is None:
             return
         try:
@@ -201,7 +202,7 @@ class CashRegisterPage(BasePage):
         if not dialog.exec() or dialog.amount is None:
             return
         try:
-            CashRegisterService(self.session).adjust_cash(
+            CashRegisterService(self.session, self.current_user).adjust_cash(
                 self._current_session_id, dialog.amount, dialog.reason
             )
             self.session.commit()

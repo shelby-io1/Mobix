@@ -44,8 +44,13 @@ def _cell(text: str) -> QTableWidgetItem:
 
 
 class ReturnsPage(BasePage):
-    def __init__(self, parent=None):
-        super().__init__("Returns", "Returns, refunds, store credit and exchanges.", parent=parent)
+    def __init__(self, parent=None, current_user=None):
+        super().__init__(
+            "Returns",
+            "Returns, refunds, store credit and exchanges.",
+            parent=parent,
+            current_user=current_user,
+        )
         self.session = create_session()
 
         toolbar = QHBoxLayout()
@@ -80,12 +85,12 @@ class ReturnsPage(BasePage):
         self.customer_combo.blockSignals(True)
         self.customer_combo.clear()
         self.customer_combo.addItem("All customers", None)
-        for customer in CustomerService(self.session).list():
+        for customer in CustomerService(self.session, self.current_user).list():
             self.customer_combo.addItem(customer.name, customer.id)
         self.customer_combo.blockSignals(False)
 
     def _reload(self) -> None:
-        returns = ReturnService(self.session).list_returns(
+        returns = ReturnService(self.session, self.current_user).list_returns(
             search=self.search_edit.text(),
             customer_id=self.customer_combo.currentData(),
         )
@@ -111,11 +116,11 @@ class ReturnsPage(BasePage):
         return item.data(Qt.ItemDataRole.UserRole) if item else None
 
     def _new(self) -> None:
-        dialog = ReturnDialog(self)
+        dialog = ReturnDialog(self, current_user=self.current_user)
         if not dialog.exec() or dialog.return_data is None:
             return
         try:
-            service = ReturnService(self.session)
+            service = ReturnService(self.session, self.current_user)
             if dialog.return_data.is_exchange:
                 service.create_exchange(dialog.return_data)
             else:
@@ -130,7 +135,7 @@ class ReturnsPage(BasePage):
         return_id = self._selected_id()
         if return_id is None:
             return
-        dialog = ReturnViewDialog(self, return_id)
+        dialog = ReturnViewDialog(self, return_id, current_user=self.current_user)
         dialog.exec()
         self.session.expire_all()
         self._reload()

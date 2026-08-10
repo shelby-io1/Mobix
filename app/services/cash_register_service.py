@@ -210,7 +210,9 @@ class CashRegisterService(ServiceBase):
 
     # ---- Read side ----
     def list_sessions(self, limit: int = 100) -> list[CashRegisterSession]:
+        self.require_permission("CASH_REGISTER_VIEW")
         return self.session_repo.list_sessions(limit)
 
     def transactions(self, session_id: int) -> list[CashRegisterTransaction]:
+        self.require_permission("CASH_REGISTER_VIEW")
         return self.txn_repo.for_session(session_id)

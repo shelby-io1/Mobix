@@ -23,6 +23,7 @@ class BrandService(ServiceBase):
             raise DuplicateError(f"Brand '{name}' already exists.")
 
     def create(self, name: str, description: str = "") -> Brand:
+        self.require_permission("PRODUCTS_MANAGE")
         self._validate(name)
         brand = Brand(name=name.strip(), description=description.strip() or None)
         self.repo.add(brand)
@@ -33,6 +34,7 @@ class BrandService(ServiceBase):
         return brand
 
     def update(self, brand_id: int, name: str, description: str = "") -> Brand:
+        self.require_permission("PRODUCTS_MANAGE")
         brand = self.repo.get_or_404(brand_id)
         self._validate(name, brand_id)
         brand.name = name.strip()
@@ -41,18 +43,22 @@ class BrandService(ServiceBase):
         return brand
 
     def get(self, brand_id: int) -> Brand:
+        self.require_permission("PRODUCTS_VIEW")
         return self.repo.get_or_404(brand_id)
 
     def list(self, search: str = "") -> list[Brand]:
+        self.require_permission("PRODUCTS_VIEW")
         return self.repo.search(search)
 
     def deactivate(self, brand_id: int) -> Brand:
+        self.require_permission("PRODUCTS_MANAGE")
         brand = self.repo.get_or_404(brand_id)
         brand.active = False
         self.session.flush()
         return brand
 
     def activate(self, brand_id: int) -> Brand:
+        self.require_permission("PRODUCTS_MANAGE")
         brand = self.repo.get_or_404(brand_id)
         brand.active = True
         self.session.flush()

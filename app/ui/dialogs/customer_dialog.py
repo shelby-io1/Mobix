@@ -18,7 +18,12 @@ from .base import BaseDialog, show_error
 
 
 class CustomerDialog(BaseDialog):
-    def __init__(self, parent: QWidget | None = None, customer_id: int | None = None):
+    def __init__(
+        self,
+        parent: QWidget | None = None,
+        customer_id: int | None = None,
+        current_user=None,
+    ):
         super().__init__(
             "Edit Customer" if customer_id else "New Customer",
             parent,
@@ -26,6 +31,7 @@ class CustomerDialog(BaseDialog):
             minimum_width=520,
         )
         self.customer_id = customer_id
+        self.current_user = current_user
         self.session = create_session()
 
         form = QFormLayout()
@@ -57,7 +63,7 @@ class CustomerDialog(BaseDialog):
             self._load(customer_id)
 
     def _load(self, customer_id: int) -> None:
-        customer = CustomerService(self.session).get(customer_id)
+        customer = CustomerService(self.session, self.current_user).get(customer_id)
         self.code_edit.setText(customer.customer_code)
         self.name_edit.setText(customer.name)
         self.phone_edit.setText(customer.phone or "")
@@ -79,7 +85,7 @@ class CustomerDialog(BaseDialog):
         )
 
     def ok(self) -> bool:
-        service = CustomerService(self.session)
+        service = CustomerService(self.session, self.current_user)
         try:
             if self.customer_id is None:
                 customer = service.create(self._data())

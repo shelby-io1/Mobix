@@ -23,6 +23,7 @@ from ..models.sale import Sale
 from ..models.sale_item import SaleItem
 from ..models.supplier import Supplier
 from ..models.warranty import Warranty
+from ..core.exceptions import PermissionDeniedError
 from .base import ServiceBase
 from .cash_register_service import CashRegisterService
 from .expense_service import ExpenseService
@@ -40,6 +41,18 @@ def _round(value) -> float:
 
 class ReportService(ServiceBase):
     # ---- Helpers ----
+    def _require_view(self) -> None:
+        """Reports are shown either on the Reports page or the Dashboard."""
+        user = self.current_user
+        if user is None:
+            return
+        for code in ("REPORTS_VIEW", "DASHBOARD_VIEW"):
+            if self.has_permission(code):
+                return
+        raise PermissionDeniedError(
+            "You do not have permission to view this data (REPORTS_VIEW)."
+        )
+
     def _range(self, start, end) -> tuple[datetime, datetime]:
         if start is None:
             start = _MIN_DATE
@@ -59,6 +72,7 @@ class ReportService(ServiceBase):
 
     # ---- Sales report ----
     def sales_report(self, start=None, end=None) -> dict:
+        self._require_view()
         """Summary of sales in a period (net of discounts and returns)."""
         scope = self._sale_scope(start, end)
         count, subtotal, discount, tax, total, paid = self.session.execute(
@@ -104,6 +118,8 @@ class ReportService(ServiceBase):
         }
 
     def refunds_total(self, start=None, end=None) -> float:
+        self._require_view()
+        self._require_view()
         """Cash/store-credit refunds issued in a period."""
         start_dt, end_dt = self._range(start, end)
         value = self.session.scalar(
@@ -114,6 +130,7 @@ class ReportService(ServiceBase):
         return _round(value)
 
     def sales_by_day(self, start=None, end=None, limit: int = 60) -> list[dict]:
+        self._require_view()
         scope = self._sale_scope(start, end)
         revenue = dict(
             self.session.execute(
@@ -152,6 +169,8 @@ class ReportService(ServiceBase):
         ]
 
     def sales_by_product(self, start=None, end=None, limit: int = 50) -> list[dict]:
+        self._require_view()
+        self._require_view()
         scope = self._sale_scope(start, end)
         rows = self.session.execute(
             select(
@@ -183,6 +202,8 @@ class ReportService(ServiceBase):
         return result
 
     def sales_by_category(self, start=None, end=None) -> list[dict]:
+        self._require_view()
+        self._require_view()
         scope = self._sale_scope(start, end)
         rows = self.session.execute(
             select(
@@ -215,6 +236,8 @@ class ReportService(ServiceBase):
         return result
 
     def sales_by_payment_method(self, start=None, end=None) -> list[dict]:
+        self._require_view()
+        self._require_view()
         scope = self._sale_scope(start, end)
         rows = self.session.execute(
             select(Payment.method, func.coalesce(func.sum(Payment.amount), 0))
@@ -226,6 +249,8 @@ class ReportService(ServiceBase):
         return [{"method": method, "amount": _round(amount)} for method, amount in rows]
 
     def top_customers(self, start=None, end=None, limit: int = 10) -> list[dict]:
+        self._require_view()
+        self._require_view()
         scope = self._sale_scope(start, end)
         rows = self.session.execute(
             select(
@@ -254,6 +279,8 @@ class ReportService(ServiceBase):
 
     # ---- Inventory report ----
     def inventory_report(self) -> dict:
+        self._require_view()
+        self._require_view()
         products = int(
             self.session.scalar(select(func.count()).select_from(Product)) or 0
         )
@@ -296,6 +323,8 @@ class ReportService(ServiceBase):
         }
 
     def stock_levels(self, low_only: bool = False, limit: int = 1000) -> list[dict]:
+        self._require_view()
+        self._require_view()
         rows = self.session.execute(
             select(Product, Inventory.quantity)
             .join(Inventory, Inventory.product_id == Product.id)
@@ -325,6 +354,8 @@ class ReportService(ServiceBase):
         return result
 
     def inventory_by_category(self) -> list[dict]:
+        self._require_view()
+        self._require_view()
         rows = self.session.execute(
             select(
                 func.coalesce(Product.category_id, 0),
@@ -356,6 +387,8 @@ class ReportService(ServiceBase):
         return result
 
     def stock_movements(self, start=None, end=None, limit: int = 1000) -> list[dict]:
+        self._require_view()
+        self._require_view()
         start_dt, end_dt = self._range(start, end)
         rows = self.session.execute(
             select(InventoryMovement, Product.sku, Product.name)
@@ -382,6 +415,8 @@ class ReportService(ServiceBase):
 
     # ---- Financial report ----
     def profit_loss(self, start=None, end=None) -> dict:
+        self._require_view()
+        self._require_view()
         sales = self.sales_report(start, end)
         refunds = self.refunds_total(start, end)
         expense_summary = ExpenseService(self.session).summary(*self._range(start, end))
@@ -403,6 +438,8 @@ class ReportService(ServiceBase):
         }
 
     def receivables(self) -> dict:
+        self._require_view()
+        self._require_view()
         rows = self.session.execute(
             select(
                 Customer.id,
@@ -434,6 +471,8 @@ class ReportService(ServiceBase):
         }
 
     def payables(self) -> dict:
+        self._require_view()
+        self._require_view()
         rows = self.session.execute(
             select(
                 Supplier.id,
@@ -466,6 +505,8 @@ class ReportService(ServiceBase):
 
     # ---- Customer report ----
     def customer_report(self, start=None, end=None) -> dict:
+        self._require_view()
+        self._require_view()
         scope = self._sale_scope(start, end)
         total_customers = int(
             self.session.scalar(select(func.count()).select_from(Customer)) or 0
@@ -499,6 +540,8 @@ class ReportService(ServiceBase):
 
     # ---- Supplier report ----
     def supplier_report(self, start=None, end=None) -> dict:
+        self._require_view()
+        self._require_view()
         start_dt, end_dt = self._range(start, end)
         total_suppliers = int(
             self.session.scalar(select(func.count()).select_from(Supplier)) or 0
@@ -561,6 +604,8 @@ class ReportService(ServiceBase):
 
     # ---- Repair report ----
     def repair_report(self, start=None, end=None) -> dict:
+        self._require_view()
+        self._require_view()
         start_dt, end_dt = self._range(start, end)
         repairs = list(
             self.session.scalars(
@@ -602,6 +647,8 @@ class ReportService(ServiceBase):
         }
 
     def repairs_detail(self, start=None, end=None, limit: int = 500) -> list[dict]:
+        self._require_view()
+        self._require_view()
         """Delivered repair tickets in a period (by delivery date)."""
         start_dt, end_dt = self._range(start, end)
         rows = list(
@@ -630,7 +677,8 @@ class ReportService(ServiceBase):
 
     # ---- Cash position ----
     def cash_position(self) -> dict:
-        register = CashRegisterService(self.session)
+        self._require_view()
+        register = CashRegisterService(self.session, self.current_user)
         current = register.current_session()
         if current is not None:
             return {
@@ -643,11 +691,15 @@ class ReportService(ServiceBase):
 
     # ---- Dashboard KPIs ----
     def kpis(self) -> dict:
+        self._require_view()
         today = datetime.now()
         start = datetime.combine(today.date(), time.min)
         end = datetime.combine(today.date(), time.max)
         sales = self.sales_report(start, end)
-        expenses = ExpenseService(self.session).summary(start, end)["total"]
+        try:
+            expenses = ExpenseService(self.session, self.current_user).summary(start, end)["total"]
+        except PermissionDeniedError:
+            expenses = 0.0
         refunds = self.refunds_total(start, end)
         inventory = self.inventory_report()
         receivables = self.receivables()
@@ -698,5 +750,11 @@ class ReportService(ServiceBase):
             "suppliers": suppliers,
             "pending_repairs": pending_repairs,
             "expiring_warranties": expiring_warranties,
-            "cash": self.cash_position(),
+            "cash": self._cash_position_graceful(),
         }
+
+    def _cash_position_graceful(self) -> dict:
+        try:
+            return self.cash_position()
+        except PermissionDeniedError:
+            return {"open": False}

@@ -92,11 +92,12 @@ class _ReportTab(QWidget):
         show_range: bool = True,
         right_aligned: list[int] | None = None,
         parent=None,
+        current_user=None,
     ):
         super().__init__(parent)
         self.title = title
         self.session = session
-        self.service = ReportService(session)
+        self.service = ReportService(session, current_user)
         self.columns = columns
         self.right_aligned = right_aligned or []
         self._cards: list[tuple[str, str]] = []  # (key, label)
@@ -263,13 +264,14 @@ class _ReportTab(QWidget):
 
 
 class SalesTab(_ReportTab):
-    def __init__(self, session, parent=None):
+    def __init__(self, session, parent=None, current_user=None):
         super().__init__(
             "Sales",
             session,
             ["Date", "Sales", "Revenue", "Profit"],
             right_aligned=[1, 2, 3],
             parent=parent,
+            current_user=current_user,
         )
 
     def build(self) -> None:
@@ -316,7 +318,7 @@ class SalesTab(_ReportTab):
 
 
 class InventoryTab(_ReportTab):
-    def __init__(self, session, parent=None):
+    def __init__(self, session, parent=None, current_user=None):
         super().__init__(
             "Inventory",
             session,
@@ -324,6 +326,7 @@ class InventoryTab(_ReportTab):
             show_range=False,
             right_aligned=[3, 4, 5, 6, 7],
             parent=parent,
+            current_user=current_user,
         )
     def _create_extra(self) -> None:
         self.low_check = QCheckBox("Low stock only")
@@ -384,13 +387,14 @@ class InventoryTab(_ReportTab):
 
 
 class FinancialTab(_ReportTab):
-    def __init__(self, session, parent=None):
+    def __init__(self, session, parent=None, current_user=None):
         super().__init__(
             "Financial",
             session,
             ["Item", "Amount"],
             right_aligned=[1],
             parent=parent,
+            current_user=current_user,
         )
 
     def _create_extra(self) -> None:
@@ -470,13 +474,14 @@ class FinancialTab(_ReportTab):
 
 
 class CustomersTab(_ReportTab):
-    def __init__(self, session, parent=None):
+    def __init__(self, session, parent=None, current_user=None):
         super().__init__(
             "Customers",
             session,
             ["Customer", "Sales", "Total", "Outstanding"],
             right_aligned=[1, 2, 3],
             parent=parent,
+            current_user=current_user,
         )
 
     def _create_extra(self) -> None:
@@ -529,13 +534,14 @@ class CustomersTab(_ReportTab):
 
 
 class SuppliersTab(_ReportTab):
-    def __init__(self, session, parent=None):
+    def __init__(self, session, parent=None, current_user=None):
         super().__init__(
             "Suppliers",
             session,
             ["Supplier", "Orders", "Total", "Outstanding"],
             right_aligned=[1, 2, 3],
             parent=parent,
+            current_user=current_user,
         )
 
     def _create_extra(self) -> None:
@@ -588,13 +594,14 @@ class SuppliersTab(_ReportTab):
 
 
 class RepairsTab(_ReportTab):
-    def __init__(self, session, parent=None):
+    def __init__(self, session, parent=None, current_user=None):
         super().__init__(
             "Repairs",
             session,
             ["Ticket", "Device", "Delivered", "Charge", "Parts", "Profit"],
             right_aligned=[3, 4, 5],
             parent=parent,
+            current_user=current_user,
         )
 
     def _create_extra(self) -> None:
@@ -655,21 +662,22 @@ class RepairsTab(_ReportTab):
 
 
 class ReportsPage(BasePage):
-    def __init__(self, parent=None):
+    def __init__(self, parent=None, current_user=None):
         super().__init__(
             "Reports",
             "Sales, inventory, financial, customer, supplier and repair reports "
             "— every figure is computed live from the database.",
             parent=parent,
+            current_user=current_user,
         )
         self.session = create_session()
         self.tabs = QTabWidget()
-        self.sales_tab = SalesTab(self.session)
-        self.inventory_tab = InventoryTab(self.session)
-        self.financial_tab = FinancialTab(self.session)
-        self.customers_tab = CustomersTab(self.session)
-        self.suppliers_tab = SuppliersTab(self.session)
-        self.repairs_tab = RepairsTab(self.session)
+        self.sales_tab = SalesTab(self.session, current_user=current_user)
+        self.inventory_tab = InventoryTab(self.session, current_user=current_user)
+        self.financial_tab = FinancialTab(self.session, current_user=current_user)
+        self.customers_tab = CustomersTab(self.session, current_user=current_user)
+        self.suppliers_tab = SuppliersTab(self.session, current_user=current_user)
+        self.repairs_tab = RepairsTab(self.session, current_user=current_user)
         self.tabs.addTab(self.sales_tab, "Sales")
         self.tabs.addTab(self.inventory_tab, "Inventory")
         self.tabs.addTab(self.financial_tab, "Financial")

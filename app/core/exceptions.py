@@ -25,6 +25,10 @@ class PermissionDeniedError(MobixError):
     """Raised when a user attempts an action their role forbids."""
 
 
+class AuthenticationError(MobixError):
+    """Raised when login credentials are invalid or the account is inactive."""
+
+
 class BusinessRuleError(MobixError):
     """Raised when a transaction violates a business rule."""
 

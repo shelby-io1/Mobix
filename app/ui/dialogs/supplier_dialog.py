@@ -17,7 +17,7 @@ from .base import BaseDialog, show_error
 
 
 class SupplierDialog(BaseDialog):
-    def __init__(self, parent: QWidget | None = None, supplier_id: int | None = None):
+    def __init__(self, parent: QWidget | None = None, supplier_id: int | None = None, current_user=None):
         super().__init__(
             "Edit Supplier" if supplier_id else "New Supplier",
             parent,
@@ -26,6 +26,7 @@ class SupplierDialog(BaseDialog):
         )
         self.supplier_id = supplier_id
         self.session = create_session()
+        self.current_user = current_user
 
         form = QFormLayout()
         form.setSpacing(10)
@@ -55,7 +56,7 @@ class SupplierDialog(BaseDialog):
             self._load(supplier_id)
 
     def _load(self, supplier_id: int) -> None:
-        supplier = SupplierService(self.session).get(supplier_id)
+        supplier = SupplierService(self.session, self.current_user).get(supplier_id)
         self.code_edit.setText(supplier.supplier_code)
         self.name_edit.setText(supplier.name)
         self.phone_edit.setText(supplier.phone or "")
@@ -77,7 +78,7 @@ class SupplierDialog(BaseDialog):
         )
 
     def ok(self) -> bool:
-        service = SupplierService(self.session)
+        service = SupplierService(self.session, self.current_user)
         try:
             if self.supplier_id is None:
                 supplier = service.create(self._data())

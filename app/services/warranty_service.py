@@ -121,6 +121,7 @@ class WarrantyService(ServiceBase):
         return len(rows)
 
     def expiring_within(self, days: int) -> list[Warranty]:
+        self.require_permission("WARRANTY_VIEW")
         self.expire_overdue()
         return self.repo.expiring_within(days)
 
@@ -130,12 +131,14 @@ class WarrantyService(ServiceBase):
         status: WarrantyStatus | None = None,
         expiring_within_days: int | None = None,
     ) -> list[Warranty]:
+        self.require_permission("WARRANTY_VIEW")
         self.expire_overdue()
         return self.repo.list_filtered(
             search=search, status=status, expiring_within_days=expiring_within_days
         )
 
     def get(self, warranty_id: int) -> Warranty:
+        self.require_permission("WARRANTY_VIEW")
         return self.repo.get_or_404(warranty_id)
 
     # ---- Claims ----
@@ -186,4 +189,5 @@ class WarrantyService(ServiceBase):
         return claim
 
     def list_claims(self, warranty_id: int) -> list[WarrantyClaim]:
+        self.require_permission("WARRANTY_VIEW")
         return self.claim_repo.list_for_warranty(warranty_id)

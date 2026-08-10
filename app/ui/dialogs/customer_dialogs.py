@@ -42,11 +42,11 @@ def _cell(text: str) -> QTableWidgetItem:
 
 
 class CustomerViewDialog(BaseDialog):
-    def __init__(self, parent: QWidget | None, customer_id: int):
+    def __init__(self, parent: QWidget | None, customer_id: int, current_user=None):
         super().__init__("Customer Details", parent, ok_text="Close", minimum_width=820)
         self.customer_id = customer_id
         self.session = create_session()
-        self.service = CustomerService(self.session)
+        self.service = CustomerService(self.session, current_user)
 
         self.detail = QWidget()
         self.detail_layout = QVBoxLayout(self.detail)

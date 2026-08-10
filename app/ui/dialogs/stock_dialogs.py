@@ -31,10 +31,10 @@ from ..dialogs.base import BaseDialog
 class AdjustStockDialog(BaseDialog):
     """Absolute quantity adjustment for a NON-SERIALIZED product."""
 
-    def __init__(self, parent: QWidget | None, product: Product):
+    def __init__(self, parent: QWidget | None, product: Product, current_user=None):
         super().__init__("Adjust stock", parent, ok_text="Save adjustment")
         self.product = product
-        self.inventory = InventoryService()
+        self.inventory = InventoryService(current_user=current_user)
 
         info = QLabel(
             f"<b>{product.name}</b><br>{product.sku} &mdash; {product.category.name if product.category else 'No category'}"
@@ -92,10 +92,10 @@ class RegisterUnitsDialog(BaseDialog):
 
     COLUMNS = ["IMEI 1", "IMEI 2", "Serial", "Purchase price", "Selling price"]
 
-    def __init__(self, parent: QWidget | None, product: Product):
+    def __init__(self, parent: QWidget | None, product: Product, current_user=None):
         super().__init__("Register units", parent, ok_text="Register units", minimum_width=680)
         self.product = product
-        self.units_service = ProductUnitService()
+        self.units_service = ProductUnitService(current_user=current_user)
 
         info = QLabel(
             f"<b>{product.name}</b><br>{product.sku} &mdash; serialized (tracked per unit)"
@@ -184,9 +184,9 @@ class UnitStatusDialog(BaseDialog):
         UnitStatus.REPAIRED: "Repaired",
     }
 
-    def __init__(self, parent: QWidget | None, product_name: str, imei: str, current: UnitStatus):
+    def __init__(self, parent: QWidget | None, product_name: str, imei: str, current: UnitStatus, current_user=None):
         super().__init__("Change unit status", parent, ok_text="Update status")
-        self.units_service = ProductUnitService()
+        self.units_service = ProductUnitService(current_user=current_user)
         self.unit_id: int | None = None
         self.target_status = current
 

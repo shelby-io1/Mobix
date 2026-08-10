@@ -59,26 +59,27 @@ def _money_spin(maximum: float = 1_000_000_000) -> QDoubleSpinBox:
     return spin
 
 
-def _populate_customers(combo: QComboBox, session) -> None:
+def _populate_customers(combo: QComboBox, session, current_user=None) -> None:
     combo.clear()
     combo.addItem("Walk-in (no customer)", None)
-    for customer in CustomerService(session).list():
+    for customer in CustomerService(session, current_user).list():
         combo.addItem(customer.name, customer.id)
 
 
-def _populate_technicians(combo: QComboBox, session) -> None:
+def _populate_technicians(combo: QComboBox, session, current_user=None) -> None:
     combo.clear()
     combo.addItem("Unassigned", None)
-    for user in RepairService(session).technicians():
+    for user in RepairService(session, current_user).technicians():
         combo.addItem(user.full_name, user.id)
 
 
 class RepairDialog(BaseDialog):
     """Create a new repair ticket."""
 
-    def __init__(self, parent: QWidget | None = None):
+    def __init__(self, parent: QWidget | None = None, current_user=None):
         super().__init__("New Repair Ticket", parent, ok_text="Create ticket", minimum_width=560)
         self.session = create_session()
+        self.current_user = current_user
         self.repair_data: RepairData | None = None
 
         form = QFormLayout()
@@ -96,8 +97,8 @@ class RepairDialog(BaseDialog):
         self.notes_edit = QPlainTextEdit()
         self.notes_edit.setFixedHeight(60)
 
-        _populate_customers(self.customer_combo, self.session)
-        _populate_technicians(self.technician_combo, self.session)
+        _populate_customers(self.customer_combo, self.session, self.current_user)
+        _populate_technicians(self.technician_combo, self.session, self.current_user)
 
         form.addRow("Customer", self.customer_combo)
         form.addRow("Device *", self.device_edit)
@@ -134,9 +135,10 @@ class RepairDialog(BaseDialog):
 class AddRepairPartDialog(BaseDialog):
     """Pick a non-serialized product and quantity to consume as a part."""
 
-    def __init__(self, parent: QWidget | None = None):
+    def __init__(self, parent: QWidget | None = None, current_user=None):
         super().__init__("Consume Repair Part", parent, ok_text="Add part", minimum_width=480)
         self.session = create_session()
+        self.current_user = current_user
         self.part_data: RepairPartData | None = None
 
         form = QFormLayout()
@@ -155,7 +157,7 @@ class AddRepairPartDialog(BaseDialog):
     def _load_products(self) -> None:
         from ...models.enums import ProductType
 
-        products = ProductService(self.session).list_filtered(
+        products = ProductService(self.session, self.current_user).list_filtered(
             product_type=ProductType.NON_SERIALIZED, limit=1000
         )
         self.product_combo.clear()
@@ -182,11 +184,12 @@ class AddRepairPartDialog(BaseDialog):
 class RepairViewDialog(BaseDialog):
     """Inspect and work a repair ticket: edit details, parts, status."""
 
-    def __init__(self, parent: QWidget | None, repair_id: int):
+    def __init__(self, parent: QWidget | None, repair_id: int, current_user=None):
         super().__init__("Repair Ticket", parent, ok_text="Close", minimum_width=860)
         self.repair_id = repair_id
         self.session = create_session()
-        self.service = RepairService(self.session)
+        self.current_user = current_user
+        self.service = RepairService(self.session, current_user)
 
         self._build()
         self._reload()
@@ -354,7 +357,7 @@ class RepairViewDialog(BaseDialog):
             show_error(self, "Save failed", str(exc))
 
     def _add_part(self) -> None:
-        dialog = AddRepairPartDialog(self)
+        dialog = AddRepairPartDialog(self, current_user=self.current_user)
         if not dialog.exec() or dialog.part_data is None:
             return
         try:

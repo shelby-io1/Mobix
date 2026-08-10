@@ -16,9 +16,10 @@ class BasePage(QWidget):
 
     title_changed = Signal(str)
 
-    def __init__(self, title: str, subtitle: str = "", parent=None):
+    def __init__(self, title: str, subtitle: str = "", parent=None, current_user=None):
         super().__init__(parent)
         self.page_title = title
+        self.current_user = current_user
         self.setObjectName("pageContainer")
 
         root = QVBoxLayout(self)
@@ -41,6 +42,7 @@ class BasePage(QWidget):
         self.scroll = QScrollArea()
         self.scroll.setWidgetResizable(True)
         self.scroll.setFrameShape(QScrollArea.Shape.NoFrame)
+        self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.content_host = QWidget()
         self.content_layout = QVBoxLayout(self.content_host)
         self.content_layout.setContentsMargins(0, 0, 0, 0)

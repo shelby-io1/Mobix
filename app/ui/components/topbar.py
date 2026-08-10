@@ -23,9 +23,6 @@ class TopBar(QWidget):
         layout.setContentsMargins(20, 0, 20, 0)
         layout.setSpacing(12)
 
-        self.title_label = QLabel("Dashboard")
-        self.title_label.setObjectName("topBarTitle")
-        layout.addWidget(self.title_label)
         layout.addStretch(1)
 
         self.theme_button = QPushButton("Toggle theme")
@@ -37,9 +34,6 @@ class TopBar(QWidget):
         self.user_label = QLabel("Owner")
         self.user_label.setObjectName("topBarUser")
         layout.addWidget(self.user_label)
-
-    def set_title(self, title: str) -> None:
-        self.title_label.setText(title)
 
     def set_user(self, display: str) -> None:
         self.user_label.setText(display)

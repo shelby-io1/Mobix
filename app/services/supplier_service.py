@@ -67,12 +67,15 @@ class SupplierService(ServiceBase):
         return supplier
 
     def get(self, supplier_id: int) -> Supplier:
+        self.require_permission("SUPPLIERS_VIEW")
         return self.repo.get_or_404(supplier_id)
 
     def list(self, search: str = "", include_inactive: bool = False) -> list[Supplier]:
+        self.require_permission("SUPPLIERS_VIEW")
         return self.repo.search(search, include_inactive)
 
     def count(self) -> int:
+        self.require_permission("SUPPLIERS_VIEW")
         return self.repo.count()
 
     def deactivate(self, supplier_id: int) -> Supplier:

@@ -36,8 +36,13 @@ def _make_table(columns: list[str]) -> QTableWidget:
 
 
 class SalesHistoryPage(BasePage):
-    def __init__(self, parent=None):
-        super().__init__("Sales History", "All sales and their payment status.", parent=parent)
+    def __init__(self, parent=None, current_user=None):
+        super().__init__(
+            "Sales History",
+            "All sales and their payment status.",
+            parent=parent,
+            current_user=current_user,
+        )
         self.session = create_session()
 
         toolbar = QHBoxLayout()
@@ -75,12 +80,12 @@ class SalesHistoryPage(BasePage):
         self.customer_combo.blockSignals(True)
         self.customer_combo.clear()
         self.customer_combo.addItem("All customers", None)
-        for customer in CustomerService(self.session).list():
+        for customer in CustomerService(self.session, self.current_user).list():
             self.customer_combo.addItem(customer.name, customer.id)
         self.customer_combo.blockSignals(False)
 
     def _reload(self) -> None:
-        sales = SaleService(self.session).list_sales(
+        sales = SaleService(self.session, self.current_user).list_sales(
             search=self.search_edit.text(),
             customer_id=self.customer_combo.currentData(),
             status=self.status_combo.currentData(),
@@ -110,7 +115,7 @@ class SalesHistoryPage(BasePage):
         sale_id = self._selected_id()
         if sale_id is None:
             return
-        dialog = SaleViewDialog(self, sale_id)
+        dialog = SaleViewDialog(self, sale_id, current_user=self.current_user)
         dialog.exec()
         self.session.expire_all()
         self._reload()

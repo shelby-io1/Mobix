@@ -42,8 +42,13 @@ def _row(text: str) -> QTableWidgetItem:
 
 
 class CustomersPage(BasePage):
-    def __init__(self, parent=None):
-        super().__init__("Customers", "Manage customer profiles and their balances.", parent=parent)
+    def __init__(self, parent=None, current_user=None):
+        super().__init__(
+            "Customers",
+            "Manage customer profiles and their balances.",
+            parent=parent,
+            current_user=current_user,
+        )
         self.session = create_session()
 
         toolbar = QHBoxLayout()
@@ -80,7 +85,7 @@ class CustomersPage(BasePage):
         self._reload()
 
     def _reload(self) -> None:
-        service = CustomerService(self.session)
+        service = CustomerService(self.session, self.current_user)
         customers = service.search(self.search_edit.text())
         outstanding = service.outstanding_map()
         summaries = {c.id: service.summary(c.id) for c in customers}
@@ -112,7 +117,7 @@ class CustomersPage(BasePage):
         return item.data(Qt.ItemDataRole.UserRole) if item else None
 
     def _add(self) -> None:
-        dialog = CustomerDialog(self)
+        dialog = CustomerDialog(self, current_user=self.current_user)
         if dialog.exec():
             self.session.commit()
             self._reload()
@@ -121,7 +126,7 @@ class CustomersPage(BasePage):
         customer_id = self._selected_id()
         if customer_id is None:
             return
-        dialog = CustomerDialog(self, customer_id=customer_id)
+        dialog = CustomerDialog(self, customer_id=customer_id, current_user=self.current_user)
         if dialog.exec():
             self.session.commit()
             self._reload()
@@ -130,7 +135,7 @@ class CustomersPage(BasePage):
         customer_id = self._selected_id()
         if customer_id is None:
             return
-        dialog = CustomerViewDialog(self, customer_id)
+        dialog = CustomerViewDialog(self, customer_id, current_user=self.current_user)
         dialog.exec()
         self.session.expire_all()
         self._reload()
@@ -139,7 +144,7 @@ class CustomersPage(BasePage):
         customer_id = self._selected_id()
         if customer_id is None:
             return
-        service = CustomerService(self.session)
+        service = CustomerService(self.session, self.current_user)
         customer = service.get(customer_id)
         if customer.active:
             if not confirm(
