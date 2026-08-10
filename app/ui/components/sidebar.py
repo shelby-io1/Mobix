@@ -66,7 +66,7 @@ NAV_STRUCTURE: list[tuple[str, list[tuple[str, str]]]] = [
     ),
     ("REPORTS", [("reports", "Reports")]),
     ("EMPLOYEES", [("employees", "Employees")]),
-    ("SYSTEM", [("settings", "Settings")]),
+    ("SYSTEM", [("data", "Backup & Data"), ("settings", "Settings")]),
 ]
 
 NAV_LABELS = {key: label for _, items in NAV_STRUCTURE for key, label in items}

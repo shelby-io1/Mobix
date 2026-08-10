@@ -21,7 +21,7 @@ PHASE_MAP: dict[str, str] = {
     "customers": "Phase 7",
     "credit": "Phase 7",
     "employees": "Phase 12",
-    "settings": "Phase 13",
+    "settings": "Phase 14",
 }
 
 

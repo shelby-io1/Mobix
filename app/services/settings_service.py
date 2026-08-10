@@ -40,6 +40,7 @@ DEFAULT_SETTINGS: dict[str, tuple[str, str, str]] = {
     "backup_auto_enabled": ("0", "backup", "Enable automatic backups (1/0)"),
     "backup_auto_interval_hours": ("24", "backup", "Automatic backup interval (hours)"),
     "backup_retention_count": ("10", "backup", "Backups to keep"),
+    "backup_last_run": ("", "backup", "Timestamp of the last automatic backup"),
 }
 
 

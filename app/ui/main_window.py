@@ -18,6 +18,7 @@ from PySide6.QtWidgets import (
 from ..core.database import create_session
 from ..core.theme import ThemeManager
 from ..core.constants import NAV_PERMISSIONS
+from ..services.backup_service import BackupService
 from ..services.settings_service import SettingsService
 from ..services.user_service import UserService
 from .components.cards import Toast
@@ -27,6 +28,7 @@ from .pages.cash_register import CashRegisterPage
 from .pages.credit import CreditPage
 from .pages.customers import CustomersPage
 from .pages.dashboard import DashboardPage
+from .pages.data import DataManagementPage
 from .pages.employees import EmployeesPage
 from .pages.expenses import ExpensesPage
 from .pages.placeholder import PlaceholderPage
@@ -98,6 +100,7 @@ class MainWindow(QMainWindow):
         self._update_clock()
 
         self.show_page(self.sidebar.first_key() or "dashboard")
+        self._start_backup_timer()
 
     def _build_pages(self) -> None:
         self.pages: dict[str, QWidget] = {}
@@ -145,6 +148,8 @@ class MainWindow(QMainWindow):
                 page = ReportsPage(current_user=user)
             elif key == "employees":
                 page = EmployeesPage(current_user=user)
+            elif key == "data":
+                page = DataManagementPage(current_user=user)
             else:
                 page = PlaceholderPage(key, label)
             self.stack.addWidget(page)
@@ -177,3 +182,19 @@ class MainWindow(QMainWindow):
 
     def _update_clock(self) -> None:
         self._clock_label.setText(datetime.now().strftime("%d %b %Y  %I:%M:%S %p"))
+
+    def _start_backup_timer(self) -> None:
+        """Check for due automatic backups shortly after startup, then hourly."""
+
+        def _run_auto_backup() -> None:
+            try:
+                with BackupService() as service:
+                    if service.auto_backup_if_due() is not None:
+                        self.notify("Automatic backup created")
+            except Exception:  # noqa: BLE001 - never crash the app on a backup issue
+                pass
+
+        QTimer.singleShot(10_000, _run_auto_backup)
+        self._backup_timer = QTimer(self)
+        self._backup_timer.timeout.connect(_run_auto_backup)
+        self._backup_timer.start(60 * 60 * 1000)
