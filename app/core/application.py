@@ -12,6 +12,7 @@ from .database import create_session, init_database
 from .logging_config import get_logger, setup_logging
 from .theme import ThemeManager
 from ..services.initialization_service import InitializationService
+from ..services.settings_service import SettingsService
 
 logger = get_logger(__name__)
 
@@ -53,6 +54,11 @@ def build_application(argv: list[str] | None = None) -> QApplication:
     with create_session() as session:
         InitializationService(session).initialize()
 
-    ThemeManager(app).apply(get_settings().default_theme)
+    theme = get_settings().default_theme
+    with create_session() as session:
+        saved_theme = SettingsService(session).get("theme")
+        if saved_theme in {"dark", "light"}:
+            theme = saved_theme
+    ThemeManager(app).apply(theme)
     logger.info("Application started.")
     return app

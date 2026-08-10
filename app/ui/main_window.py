@@ -39,6 +39,7 @@ from .pages.repairs import RepairsPage
 from .pages.reports import ReportsPage
 from .pages.returns import ReturnsPage
 from .pages.sales import SalesHistoryPage
+from .pages.settings_page import SettingsPage
 from .pages.stock import ImeiPage, MovementsPage, StockPage
 from .pages.suppliers import SuppliersPage
 from .pages.warranties import WarrantiesPage
@@ -150,6 +151,8 @@ class MainWindow(QMainWindow):
                 page = EmployeesPage(current_user=user)
             elif key == "data":
                 page = DataManagementPage(current_user=user)
+            elif key == "settings":
+                page = SettingsPage(current_user=user)
             else:
                 page = PlaceholderPage(key, label)
             self.stack.addWidget(page)

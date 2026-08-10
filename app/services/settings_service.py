@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 from ..core.constants import (
+    AUDIT_SETTINGS_CHANGED,
     DEFAULT_CURRENCY_CODE,
     DEFAULT_INVOICE_PREFIX,
     DEFAULT_PURCHASE_PREFIX,
@@ -13,10 +14,12 @@ from ..core.constants import (
 )
 from ..models.settings import Setting
 from ..repositories.user_repository import SettingsRepository
+from .audit_service import AuditService
 from .base import ServiceBase
 
 DEFAULT_SETTINGS: dict[str, tuple[str, str, str]] = {
     # key: (value, category, description)
+    "theme": ("dark", "general", "Active theme (dark/light)"),
     "shop_name": ("Mobix", "business", "Shop name shown on invoices and reports"),
     "shop_address": ("", "business", "Shop address"),
     "shop_phone": ("", "business", "Shop phone number"),
@@ -78,10 +81,24 @@ class SettingsService(ServiceBase):
         if record is None:
             record = Setting(key=key, value=str(value), category=category)
             self.session.add(record)
+            AuditService(self.session, self.current_user).log(
+                AUDIT_SETTINGS_CHANGED,
+                entity="Setting",
+                entity_id=key,
+                details=str(value),
+            )
         else:
-            record.value = str(value)
-            if category != "general":
-                record.category = category
+            old = record.value
+            if str(value) != old:
+                record.value = str(value)
+                if category != "general":
+                    record.category = category
+                AuditService(self.session, self.current_user).log(
+                    AUDIT_SETTINGS_CHANGED,
+                    entity="Setting",
+                    entity_id=key,
+                    details=f"{old} -> {value}",
+                )
 
     def set_many(self, values: dict[str, Any], category: str = "general") -> None:
         for key, value in values.items():
