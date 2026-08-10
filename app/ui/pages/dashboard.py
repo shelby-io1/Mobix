@@ -1,109 +1,256 @@
-"""Dashboard page: real KPIs computed from the database."""
+"""Dashboard page: live KPIs and charts, all computed from the database."""
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import date, datetime, time, timedelta
 
-from sqlalchemy import func, select
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import QHBoxLayout, QLabel, QVBoxLayout, QWidget
 
 from ...core.database import create_session
-from ...models.enums import SaleStatus
-from ...models.inventory import Inventory
-from ...models.product import Product
-from ...models.sale import Sale
-from ...repositories.customer_repository import CustomerRepository
+from ...core.theme import is_dark_theme
+from ...services.report_service import ReportService
 from ...services.settings_service import SettingsService
 from ...utils.formatters import format_int, format_money
 from ..components.cards import EmptyState, StatCard
 from .base import BasePage
+
+try:
+    import pyqtgraph as pg
+    PYQTGRAPH_AVAILABLE = True
+except ImportError:  # pragma: no cover
+    pg = None
+    PYQTGRAPH_AVAILABLE = False
+
+_PALETTE = ["#4f8cff", "#35c48d", "#f0a93b", "#e55a6f", "#9b6cff", "#2bb3c0"]
+
+
+def _chart_colors() -> tuple[str, str]:
+    """Return (background, foreground) colors for the active theme."""
+    if is_dark_theme():
+        return "#0f1620", "#d6dee8"
+    return "#ffffff", "#3a4654"
 
 
 class DashboardPage(BasePage):
     def __init__(self, parent=None):
         super().__init__(
             "Dashboard",
-            "Real-time overview from the database.",
+            "Real-time business overview, computed live from the database.",
             parent=parent,
         )
 
-        cards_row = self._make_cards_row()
-        self.content_layout.addLayout(cards_row)
+        row = QHBoxLayout()
+        row.setSpacing(16)
+        self.card_today_sales = StatCard("Today's sales")
+        self.card_today_revenue = StatCard("Today's revenue")
+        self.card_today_profit = StatCard("Today's profit")
+        self.card_today_expenses = StatCard("Today's expenses")
+        self.card_low_stock = StatCard("Low stock")
+        self.card_receivables = StatCard("Receivables")
+        self.card_register = StatCard("Cash register")
+        self.card_products = StatCard("Products / units")
+        for card in (
+            self.card_today_sales,
+            self.card_today_revenue,
+            self.card_today_profit,
+            self.card_today_expenses,
+            self.card_low_stock,
+            self.card_receivables,
+            self.card_register,
+            self.card_products,
+        ):
+            row.addWidget(card)
+        row.addStretch(1)
+        self.content_layout.addLayout(row)
+
+        if PYQTGRAPH_AVAILABLE:
+            chart_row = QHBoxLayout()
+            chart_row.setSpacing(16)
+
+            self.trend_plot, self.trend_label = self._make_chart(
+                "Sales trend — last 14 days"
+            )
+            self.products_plot, self.products_label = self._make_chart(
+                "Top products (revenue)"
+            )
+            chart_row.addWidget(self._chart_frame(self.trend_label, self.trend_plot), 3)
+            chart_row.addWidget(self._chart_frame(self.products_label, self.products_plot), 2)
+            self.content_layout.addLayout(chart_row)
+
+            chart_row2 = QHBoxLayout()
+            chart_row2.setSpacing(16)
+            self.categories_plot, self.categories_label = self._make_chart(
+                "Sales by category"
+            )
+            self.payments_plot, self.payments_label = self._make_chart(
+                "Sales by payment method"
+            )
+            chart_row2.addWidget(self._chart_frame(self.categories_label, self.categories_plot), 1)
+            chart_row2.addWidget(self._chart_frame(self.payments_label, self.payments_plot), 1)
+            self.content_layout.addLayout(chart_row2)
+        else:
+            note = EmptyState(
+                "Charts unavailable",
+                "Install pyqtgraph (pip install pyqtgraph) to enable dashboard charts.",
+            )
+            self.content_layout.addWidget(note)
 
         self.alert_host = EmptyState("No alerts", "All good — no alerts right now.")
         self.alert_host.hide()
         self.content_layout.addWidget(self.alert_host)
 
-        self.shop_label = None
-        self._add_shop_info()
+    # ---- Chart helpers ----
+    def _make_chart(self, title: str):
+        label = QLabel(title)
+        label.setObjectName("cardTitle")
+        plot = pg.PlotWidget()
+        plot.setFixedHeight(230)
+        return plot, label
 
-    def _make_cards_row(self):
-        from PySide6.QtWidgets import QHBoxLayout
+    def _chart_frame(self, label: QLabel, plot) -> QWidget:
+        frame = QWidget()
+        layout = QVBoxLayout(frame)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(8)
+        layout.addWidget(label)
+        layout.addWidget(plot)
+        return frame
 
-        row = QHBoxLayout()
-        row.setSpacing(16)
-        self.card_products = StatCard("Products")
-        self.card_customers = StatCard("Customers")
-        self.card_low_stock = StatCard("Low stock")
-        self.card_today_sales = StatCard("Today's sales")
-        self.card_today_value = StatCard("Today's value")
-        for card in (
-            self.card_products,
-            self.card_customers,
-            self.card_low_stock,
-            self.card_today_sales,
-            self.card_today_value,
-        ):
-            row.addWidget(card)
-        row.addStretch(1)
-        return row
+    def _style_plot(self, plot):
+        bg, fg = _chart_colors()
+        plot.setBackground(bg)
+        plot.showGrid(x=True, y=True, alpha=0.15)
+        for axis_name in ("left", "bottom"):
+            axis = plot.getAxis(axis_name)
+            axis.setPen(fg)
+            axis.setTextPen(fg)
 
-    def _add_shop_info(self) -> None:
-        session = create_session()
-        try:
-            settings = SettingsService(session)
-            shop = settings.get("shop_name", "Mobix")
-        finally:
-            session.close()
-        self.shop_label = EmptyState(
-            shop,
-            "Configure shop details, currency and invoices in Settings.",
+    def _bar(self, plot, x, heights, labels=None):
+        self._style_plot(plot)
+        plot.clear()
+        if not heights:
+            plot.setLabel("bottom", "No data yet")
+            return
+        width = 0.6
+        if labels:
+            plot.getAxis("bottom").setTicks(
+                [list(zip(range(len(labels)), labels))]
+            )
+        colors = [_PALETTE[i % len(_PALETTE)] for i in range(len(heights))]
+        plot.addItem(
+            pg.BarGraphItem(
+                x=range(len(heights)),
+                height=list(heights),
+                width=width,
+                brushes=colors,
+                pens=None,
+            )
         )
-        self.content_layout.addWidget(self.shop_label)
 
+    # ---- Data ----
     def _refresh(self) -> None:
         session = create_session()
         try:
-            settings = SettingsService(session)
-            symbol = settings.get("currency_symbol", "Rs.")
+            service = ReportService(session)
+            symbol = SettingsService(session).get("currency_symbol", "Rs.")
+            k = service.kpis()
 
-            products = session.scalar(select(func.count()).select_from(Product)) or 0
-            customers = CustomerRepository(session).count()
-
-            low_stock = session.scalar(
-                select(func.count())
-                .select_from(Inventory)
-                .join(Product, Product.id == Inventory.product_id)
-                .where(Inventory.quantity <= Product.minimum_stock)
-            ) or 0
-
-            start = datetime.combine(datetime.today().date(), datetime.min.time())
-            end = datetime.combine(datetime.today().date(), datetime.max.time())
-            sales = session.scalars(
-                select(Sale).where(
-                    Sale.sale_date >= start,
-                    Sale.sale_date <= end,
-                    Sale.status != SaleStatus.VOIDED,
+            self.card_today_sales.set_value(format_int(k["today_sales"]))
+            self.card_today_revenue.set_value(format_money(k["today_revenue"], symbol))
+            self.card_today_profit.set_value(format_money(k["today_profit"], symbol))
+            self.card_today_expenses.set_value(format_money(k["today_expenses"], symbol))
+            self.card_low_stock.set_value(format_int(k["low_stock"]))
+            self.card_receivables.set_value(format_money(k["receivables"], symbol))
+            register = k["cash"]
+            if register["open"]:
+                self.card_register.set_value(
+                    format_money(register["expected_closing"], symbol)
                 )
-            ).all()
-            today_value = sum(float(s.total or 0) for s in sales)
+                self.card_register.set_caption("Register open — expected closing")
+            else:
+                self.card_register.set_value("Closed")
+                self.card_register.set_caption("No open register")
+            self.card_products.set_value(
+                f"{format_int(k['products'])} / {format_int(k['total_units'])}"
+            )
 
-            self.card_products.set_value(format_int(products))
-            self.card_customers.set_value(format_int(customers))
-            self.card_low_stock.set_value(format_int(low_stock))
-            self.card_today_sales.set_value(format_int(len(sales)))
-            self.card_today_value.set_value(format_money(today_value, symbol))
+            if k["low_stock"] > 0:
+                self.alert_host.show()
+                self.alert_host.title_label.setText(
+                    f"{k['low_stock']} product(s) below minimum stock"
+                )
+                self.alert_host.message_label.setText(
+                    "Review the Stock page and restock soon. "
+                    f"{k['out_of_stock']} product(s) are out of stock."
+                )
+            else:
+                self.alert_host.hide()
+
+            if PYQTGRAPH_AVAILABLE:
+                self._render_charts(service, symbol)
         finally:
             session.close()
+
+    def _render_charts(self, service: ReportService, symbol: str) -> None:
+        today = date.today()
+        start = datetime.combine(today - timedelta(days=13), time.min)
+        end = datetime.combine(today, time.max)
+
+        by_day = {
+            row["date"]: row
+            for row in service.sales_by_day(start, end)
+        }
+        days = [today - timedelta(days=offset) for offset in range(13, -1, -1)]
+        labels = [day.strftime("%d %b") for day in days]
+        revenue = []
+        profit = []
+        for day in days:
+            row = by_day.get(day.strftime("%Y-%m-%d"))
+            revenue.append(row["revenue"] if row else 0.0)
+            profit.append(row["profit"] if row else 0.0)
+        self._style_plot(self.trend_plot)
+        self.trend_plot.clear()
+        self.trend_plot.getAxis("bottom").setTicks([list(zip(range(len(days)), labels))])
+        if any(revenue):
+            self.trend_plot.plot(
+                list(range(len(days))), revenue, pen=pg.mkPen("#4f8cff", width=2),
+                symbol="o", symbolSize=5, symbolBrush="#4f8cff",
+            )
+            self.trend_plot.plot(
+                list(range(len(days))), profit, pen=pg.mkPen("#35c48d", width=2),
+                symbol="o", symbolSize=5, symbolBrush="#35c48d",
+            )
+        else:
+            self.trend_plot.setLabel("bottom", "No sales in the last 14 days")
+
+        top = service.sales_by_product(start, end, limit=6)
+        names = [row["name"][:16] for row in top]
+        values = [row["revenue"] for row in top]
+        self._bar(self.products_plot, range(len(values)), values, names)
+        if not values:
+            self.products_plot.setLabel("bottom", "No product sales yet")
+
+        categories = service.sales_by_category(start, end)[:8]
+        self._bar(
+            self.categories_plot,
+            range(len(categories)),
+            [row["revenue"] for row in categories],
+            [row["category"][:14] for row in categories],
+        )
+        if not categories:
+            self.categories_plot.setLabel("bottom", "No category sales yet")
+
+        payments = service.sales_by_payment_method(start, end)
+        labels_p = [row["method"].replace("_", " ").title() for row in payments]
+        self._bar(
+            self.payments_plot,
+            range(len(payments)),
+            [row["amount"] for row in payments],
+            labels_p,
+        )
+        if not payments:
+            self.payments_plot.setLabel("bottom", "No payments yet")
 
     def on_show(self) -> None:
         self._refresh()

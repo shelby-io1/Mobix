@@ -31,6 +31,7 @@ from .pages.products import ProductsPage
 from .pages.pos import PosPage
 from .pages.purchases import NewPurchasePage, PurchasesHistoryPage
 from .pages.repairs import RepairsPage
+from .pages.reports import ReportsPage
 from .pages.returns import ReturnsPage
 from .pages.sales import SalesHistoryPage
 from .pages.stock import ImeiPage, MovementsPage, StockPage
@@ -124,6 +125,8 @@ class MainWindow(QMainWindow):
                 page = ExpensesPage()
             elif key == "cash_register":
                 page = CashRegisterPage()
+            elif key == "reports":
+                page = ReportsPage()
             else:
                 page = PlaceholderPage(key, label)
             self.stack.addWidget(page)
