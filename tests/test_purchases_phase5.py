@@ -42,6 +42,14 @@ def create_supplier(session, code="SUP-1", **overrides) -> object:
     return SupplierService(session).create(data)
 
 
+def test_next_supplier_code_generates_unique(session):
+    service = SupplierService(session)
+    code = service.next_code()
+    assert code.startswith("SUP-")
+    create_supplier(session, code=code)
+    assert service.next_code() != code
+
+
 def make_product(sku="SKU-P5-1", **overrides) -> ProductData:
     values = dict(
         sku=sku,

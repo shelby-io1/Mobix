@@ -120,12 +120,7 @@ class PurchaseService(ServiceBase):
 
     def _build(self, data: PurchaseData) -> Purchase:
         subtotal = round(sum(i.quantity * i.cost_price for i in data.items), 2)
-        taxable = subtotal - data.discount
-        tax = (
-            round(taxable * self.settings.get_float("tax_rate") / 100, 2)
-            if self.settings.get_bool("tax_enabled")
-            else 0.0
-        )
+        tax = 0.0
         total = round(subtotal - data.discount + tax, 2)
         paid = round(sum(p.amount for p in data.payments), 2)
         if paid > total + 0.005:

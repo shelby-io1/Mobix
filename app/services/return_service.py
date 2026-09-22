@@ -2,11 +2,13 @@
 
 A return never deletes the original sale. It records a ``Return`` (with
 line items), adjusts inventory (stock back for non-serialized products,
-unit status to RETURNED for serialized products), applies accounting
-adjustments to the sale header (subtotal/total reduced by the returned
-value, paid reduced by any cash refund) and issues store credit when
-requested. Exchanges additionally sell the replacement product and
-consume the store credit that was just issued.
+unit status back to IN_STOCK for serialized products so they are
+resellable again), applies accounting adjustments to the sale header
+(subtotal/total reduced by the returned value, paid reduced by any cash
+refund) and issues store credit when requested. Exchanges additionally
+sell the replacement product and consume the store credit that was just
+issued. Cash refunds are also recorded on the cash register so the
+refunded money is tracked.
 
 Every operation runs inside a SAVEPOINT so a failure leaves the sale,
 stock and customer balances untouched.
@@ -43,6 +45,7 @@ from .cash_register_service import CashRegisterService
 from .inventory_service import InventoryService
 from .sale_service import CartItemData, SaleData, SalePaymentData, SaleService
 from .settings_service import SettingsService
+from .warranty_service import WarrantyService
 
 
 @dataclass
@@ -73,6 +76,7 @@ class ReturnData:
     extra_payment_reference: str | None = None
     return_date: datetime | None = None
     notes: str | None = None
+    refund_deduction_pct: float | None = None
 
 
 class ReturnService(ServiceBase):
@@ -130,6 +134,10 @@ class ReturnService(ServiceBase):
         if data.is_exchange:
             raise BusinessRuleError("Use create_exchange() for exchanges.")
 
+        deduction_fee = self._compute_refund_deduction(
+            sale, returned_value, data.refund_deduction_pct
+        )
+
         with self.session.begin_nested():
             ret = self._build_return(
                 sale,
@@ -139,6 +147,7 @@ class ReturnService(ServiceBase):
                 store_credit=round(data.store_credit, 2),
                 is_exchange=False,
                 returned_value=returned_value,
+                warranty_deduction=deduction_fee,
                 return_date=data.return_date,
                 notes=data.notes,
             )
@@ -160,8 +169,13 @@ class ReturnService(ServiceBase):
         if not data.exchange_items:
             raise ValidationError("An exchange needs at least one new item.")
 
+        deduction_fee = self._compute_refund_deduction(
+            sale, old_value, data.refund_deduction_pct
+        )
+        net_old_value = round(max(old_value - deduction_fee, 0), 2)
+
         new_items, new_value = self._validate_exchange_items(data.exchange_items)
-        difference = round(new_value - old_value, 2)
+        difference = round(new_value - net_old_value, 2)
         customer = self.session.get(Customer, sale.customer_id)
         if customer is None:
             raise ValidationError("Customer no longer exists.")
@@ -172,9 +186,10 @@ class ReturnService(ServiceBase):
                 validated,
                 refund_type=RefundType.EXCHANGE,
                 refund_amount=0.0,
-                store_credit=old_value,
+                store_credit=net_old_value,
                 is_exchange=True,
                 returned_value=old_value,
+                warranty_deduction=deduction_fee,
                 return_date=data.return_date,
                 notes=data.notes,
             )
@@ -195,7 +210,7 @@ class ReturnService(ServiceBase):
                     old_product_unit_id=old_unit_ids[0] if old_unit_ids else None,
                     new_product_id=first_new.product_id,
                     new_product_unit_id=new_unit_id,
-                    old_value=old_value,
+                    old_value=net_old_value,
                     new_value=new_value,
                     difference=difference,
                     exchange_date=data.return_date or datetime.now(),
@@ -211,7 +226,7 @@ class ReturnService(ServiceBase):
                         reference=data.extra_payment_reference,
                     )
                 )
-            store_credit_used = round(min(old_value, new_value), 2)
+            store_credit_used = round(min(net_old_value, new_value), 2)
             if store_credit_used > 0:
                 payments.append(
                     SalePaymentData(
@@ -246,7 +261,7 @@ class ReturnService(ServiceBase):
                 "Return",
                 ret.id,
                 f"Exchange {ret.return_number} created (old {old_value:.2f}, "
-                f"new {new_value:.2f})",
+                f"new {new_value:.2f}, deduction {deduction_fee:.2f})",
             )
             self.session.flush()
         return ret
@@ -380,6 +395,37 @@ class ReturnService(ServiceBase):
         new_value = round(subtotal + tax, 2)
         return new_items, new_value
 
+    # ---- Refund deduction fee ----
+    def _compute_refund_deduction(
+        self, sale: Sale, returned_value: float, deduction_pct: float | None = None
+    ) -> float:
+        """Calculate deduction amount.
+
+        When the user explicitly selects a percentage in the dialog, it is
+        always applied.  Otherwise falls back to the setting default when
+        warranty has expired.
+        """
+        if returned_value <= 0:
+            return 0.0
+        if deduction_pct is not None and deduction_pct > 0:
+            return round(returned_value * deduction_pct / 100, 2)
+        if deduction_pct is None:
+            warranty_svc = WarrantyService(self.session, self.current_user)
+            if not warranty_svc.is_warranty_expired_for_sale(sale):
+                return 0.0
+            pct = self.settings.get_float("return_deduction_pct")
+            if pct > 0:
+                return round(returned_value * pct / 100, 2)
+        return 0.0
+
+    def preview_refund_deduction(self, sale_id: int) -> tuple[bool, float]:
+        """Return (is_expired, deduction_pct) for the UI to display info."""
+        sale = self.sale_repo.get_or_404(sale_id)
+        warranty_svc = WarrantyService(self.session, self.current_user)
+        is_expired = warranty_svc.is_warranty_expired_for_sale(sale)
+        pct = self.settings.get_float("return_deduction_pct") if is_expired else 0.0
+        return is_expired, pct
+
     # ---- Effects ----
     def _build_return(
         self,
@@ -390,9 +436,14 @@ class ReturnService(ServiceBase):
         store_credit: float,
         is_exchange: bool,
         returned_value: float,
-        return_date: datetime | None,
-        notes: str | None,
+        warranty_deduction: float = 0.0,
+        return_date: datetime | None = None,
+        notes: str | None = None,
     ) -> Return:
+        net_value = round(max(returned_value - warranty_deduction, 0), 2)
+        refund_amount = min(refund_amount, net_value)
+        store_credit = min(store_credit, net_value)
+
         ret = Return(
             return_number=self._next_number(),
             sale_id=sale.id,
@@ -402,6 +453,7 @@ class ReturnService(ServiceBase):
             refund_type=refund_type,
             refund_amount=refund_amount,
             store_credit=store_credit,
+            warranty_deduction=warranty_deduction,
             is_exchange=is_exchange,
             status="COMPLETED",
             notes=notes,
@@ -453,11 +505,12 @@ class ReturnService(ServiceBase):
         if product.product_type == ProductType.SERIALIZED:
             if unit is None:
                 return
-            unit.status = UnitStatus.RETURNED
+            unit.status = UnitStatus.IN_STOCK
+            unit.sale_id = None
             self.session.add(
                 self.inventory.movement(
                     product,
-                    -1,
+                    quantity,
                     MovementType.RETURN,
                     reference=ret.return_number,
                     reason=f"Return {ret.return_number} of {sale.invoice_number}",

@@ -19,6 +19,7 @@ from ...core.exceptions import MobixError
 from ...models.enums import RepairStatus
 from ...services.repair_service import RepairService
 from ...utils.formatters import format_date, format_money
+from ..components.date_filter import DateFilterBar
 from ..dialogs.base import show_error
 from ..dialogs.repair_dialogs import RepairDialog, RepairViewDialog
 from .base import BasePage
@@ -32,8 +33,7 @@ def _make_table(columns: list[str]) -> QTableWidget:
     table.setSelectionMode(QTableWidget.SelectionMode.SingleSelection)
     table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
     table.verticalHeader().setVisible(False)
-    table.horizontalHeader().setStretchLastSection(True)
-    table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
+    table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
     return table
 
 
@@ -77,6 +77,10 @@ class RepairsPage(BasePage):
         toolbar.addWidget(self.view_btn)
         self.content_layout.addLayout(toolbar)
 
+        self.date_filter = DateFilterBar()
+        self.date_filter.filter_changed.connect(self._reload)
+        self.content_layout.addWidget(self.date_filter)
+
         self.table = _make_table(
             ["Ticket", "Received", "Customer", "Device", "IMEI", "Technician",
              "Status", "Charge", "Parts", "Profit"]
@@ -113,6 +117,10 @@ class RepairsPage(BasePage):
             status=status,
             technician_id=self.technician_combo.currentData(),
         )
+        if self.date_filter.start:
+            repairs = [r for r in repairs if r.received_date and r.received_date >= self.date_filter.start]
+        if self.date_filter.end:
+            repairs = [r for r in repairs if r.received_date and r.received_date < self.date_filter.end]
         self.table.setRowCount(len(repairs))
         for row, repair in enumerate(repairs):
             self.table.setItem(row, 0, _cell(repair.ticket_number))

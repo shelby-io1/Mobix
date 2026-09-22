@@ -83,7 +83,7 @@ class SettingsPage(BasePage):
     def _build_business_tab(self) -> QWidget:
         tab = QWidget()
         layout = QVBoxLayout(tab)
-        layout.setContentsMargins(0, 8, 0, 0)
+        layout.setContentsMargins(16, 16, 16, 16)
         layout.setSpacing(12)
 
         box, form = self._card("Shop information")
@@ -122,7 +122,7 @@ class SettingsPage(BasePage):
     def _build_pos_tab(self) -> QWidget:
         tab = QWidget()
         layout = QVBoxLayout(tab)
-        layout.setContentsMargins(0, 8, 0, 0)
+        layout.setContentsMargins(16, 16, 16, 16)
         layout.setSpacing(12)
 
         box, form = self._card("Sales & tax")
@@ -144,9 +144,13 @@ class SettingsPage(BasePage):
         self.warranty_days = QSpinBox()
         self.warranty_days.setRange(0, 3650)
         self.warranty_days.setSuffix(" days")
+        self.return_deduction_pct = QSpinBox()
+        self.return_deduction_pct.setRange(0, 100)
+        self.return_deduction_pct.setSuffix(" %")
         form.addRow(self.allow_negative_stock)
         form.addRow(self.low_stock_alert)
         form.addRow("Default warranty", self.warranty_days)
+        form.addRow("Default refund deduction fee", self.return_deduction_pct)
         layout.addWidget(box)
 
         layout.addLayout(self._save_row(self._save_pos))
@@ -156,7 +160,7 @@ class SettingsPage(BasePage):
     def _build_printing_tab(self) -> QWidget:
         tab = QWidget()
         layout = QVBoxLayout(tab)
-        layout.setContentsMargins(0, 8, 0, 0)
+        layout.setContentsMargins(16, 16, 16, 16)
         layout.setSpacing(12)
 
         box, form = self._card("Receipts")
@@ -179,7 +183,7 @@ class SettingsPage(BasePage):
     def _build_appearance_tab(self) -> QWidget:
         tab = QWidget()
         layout = QVBoxLayout(tab)
-        layout.setContentsMargins(0, 8, 0, 0)
+        layout.setContentsMargins(16, 16, 16, 16)
         layout.setSpacing(12)
 
         box, form = self._card("Theme")
@@ -194,6 +198,17 @@ class SettingsPage(BasePage):
         form.addRow("Theme", self.theme)
         layout.addWidget(box)
         layout.addWidget(hint)
+
+        box, form = self._card("Dashboard")
+        self.colorful_cards = QCheckBox("Colorful dashboard stat cards")
+        hint2 = QLabel(
+            "Adds colored accent borders to stat cards on the dashboard."
+        )
+        hint2.setObjectName("statCaption")
+        hint2.setWordWrap(True)
+        form.addRow(self.colorful_cards)
+        layout.addWidget(box)
+        layout.addWidget(hint2)
 
         layout.addLayout(self._save_row(self._save_appearance))
         layout.addStretch(1)
@@ -248,6 +263,7 @@ class SettingsPage(BasePage):
                 "allow_negative_stock": "1" if self.allow_negative_stock.isChecked() else "0",
                 "low_stock_alert": "1" if self.low_stock_alert.isChecked() else "0",
                 "default_warranty_days": str(self.warranty_days.value()),
+                "return_deduction_pct": str(self.return_deduction_pct.value()),
             },
             category="pos",
         )
@@ -265,7 +281,10 @@ class SettingsPage(BasePage):
         window = self.window()
         if hasattr(window, "app"):
             ThemeManager(window.app).apply(name)
-        self._save({"theme": name}, category="general")
+        self._save({
+            "theme": name,
+            "colorful_cards": "1" if self.colorful_cards.isChecked() else "0",
+        }, category="general")
 
     # ---- Loading -----------------------------------------------------------
     def _load_values(self) -> None:
@@ -286,9 +305,11 @@ class SettingsPage(BasePage):
         self.allow_negative_stock.setChecked(self.service.get_bool("allow_negative_stock"))
         self.low_stock_alert.setChecked(self.service.get_bool("low_stock_alert"))
         self.warranty_days.setValue(self.service.get_int("default_warranty_days"))
+        self.return_deduction_pct.setValue(self.service.get_int("return_deduction_pct"))
 
         self._set_combo(self.receipt_size, get("receipt_paper_size", "80"))
         self._set_combo(self.theme, get("theme", "dark"))
+        self.colorful_cards.setChecked(self.service.get_bool("colorful_cards"))
 
         if not self.can_manage:
             for widget in self.tabs.findChildren(QLineEdit):

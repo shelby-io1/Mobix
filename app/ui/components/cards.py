@@ -19,9 +19,10 @@ class StatCard(QFrame):
         super().__init__(parent)
         self.setObjectName("statCard")
         self.setMinimumWidth(180)
+        self.setMinimumHeight(92)
 
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(18, 14, 18, 14)
+        layout.setContentsMargins(20, 16, 20, 16)
         layout.setSpacing(4)
 
         self.title_label = QLabel(title)
@@ -46,6 +47,19 @@ class StatCard(QFrame):
     def set_caption_visible(self, visible: bool) -> None:
         self.caption_label.setVisible(visible)
 
+    def set_accent_color(self, color: str | None) -> None:
+        """Apply a full-card colored background. Pass None to reset."""
+        if color:
+            r, g, b = int(color[1:3], 16), int(color[3:5], 16), int(color[5:7], 16)
+            self.setStyleSheet(
+                f"QFrame#statCard {{ "
+                f"background-color: rgba({r}, {g}, {b}, 0.15); "
+                f"border: 1px solid rgba({r}, {g}, {b}, 0.35); "
+                f"border-radius: 12px; }}"
+            )
+        else:
+            self.setStyleSheet("")
+
 
 class EmptyState(QWidget):
     """Friendly empty-state block with title and message."""
@@ -54,11 +68,13 @@ class EmptyState(QWidget):
         super().__init__(parent)
         layout = QVBoxLayout(self)
         layout.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        layout.setContentsMargins(16, 12, 16, 12)
         layout.setSpacing(6)
 
         self.title_label = QLabel(title)
         self.title_label.setObjectName("emptyTitle")
         self.title_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.title_label.setWordWrap(True)
         self.message_label = QLabel(message)
         self.message_label.setObjectName("emptyMessage")
         self.message_label.setAlignment(Qt.AlignmentFlag.AlignCenter)

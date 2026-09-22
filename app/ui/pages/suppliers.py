@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
+    QCheckBox,
     QHBoxLayout,
     QHeaderView,
     QLineEdit,
@@ -16,7 +17,8 @@ from PySide6.QtWidgets import (
 from ...core.database import create_session
 from ...services.supplier_service import SupplierService
 from ...utils.formatters import format_money
-from ..dialogs.base import confirm
+from ...utils.report_exporter import export_report_pdf, report_shop_name
+from ..dialogs.base import confirm, show_error
 from ..dialogs.supplier_dialog import SupplierDialog
 from .base import BasePage
 
@@ -29,8 +31,7 @@ def _make_table(columns: list[str]) -> QTableWidget:
     table.setSelectionMode(QTableWidget.SelectionMode.SingleSelection)
     table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
     table.verticalHeader().setVisible(False)
-    table.horizontalHeader().setStretchLastSection(True)
-    table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
+    table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
     return table
 
 
@@ -52,13 +53,21 @@ class SuppliersPage(BasePage):
         self.add_btn.setProperty("class", "primary")
         self.edit_btn = QPushButton("Edit")
         self.toggle_btn = QPushButton("Deactivate")
+        self.toggle_btn.setProperty("class", "danger")
+        self.show_inactive_check = QCheckBox("Show inactive")
+        self.show_inactive_check.setChecked(True)
 
         self.search_edit.textChanged.connect(self._reload)
         self.add_btn.clicked.connect(self._add)
         self.edit_btn.clicked.connect(self._edit)
         self.toggle_btn.clicked.connect(self._toggle_active)
+        self.show_inactive_check.toggled.connect(lambda _: self._reload())
+        self.print_btn = QPushButton("Print")
+        self.print_btn.clicked.connect(self._print)
 
         toolbar.addWidget(self.search_edit, 1)
+        toolbar.addWidget(self.print_btn)
+        toolbar.addWidget(self.show_inactive_check)
         toolbar.addWidget(self.add_btn)
         toolbar.addWidget(self.edit_btn)
         toolbar.addWidget(self.toggle_btn)
@@ -68,13 +77,14 @@ class SuppliersPage(BasePage):
             ["Code", "Name", "Phone", "Email", "Terms", "Purchases", "Outstanding", "Status"]
         )
         self.table.doubleClicked.connect(lambda _: self._edit())
+        self.table.itemSelectionChanged.connect(self._update_toggle_button)
         self.content_layout.addWidget(self.table, 1)
 
         self._reload()
 
     def _reload(self) -> None:
         service = SupplierService(self.session, self.current_user)
-        suppliers = service.list(self.search_edit.text(), include_inactive=True)
+        suppliers = service.list(self.search_edit.text(), include_inactive=self.show_inactive_check.isChecked())
         balances = service.outstanding()
         purchases = service.repo.purchase_count()
 
@@ -96,6 +106,30 @@ class SuppliersPage(BasePage):
             return None
         item = self.table.item(row, 0)
         return item.data(Qt.ItemDataRole.UserRole) if item else None
+
+    def _selected_is_active(self) -> bool | None:
+        row = self.table.currentRow()
+        if row < 0:
+            return None
+        status_item = self.table.item(row, 7)
+        return status_item.text() == "Active" if status_item else None
+
+    def _update_toggle_button(self) -> None:
+        active = self._selected_is_active()
+        if active is None:
+            self.toggle_btn.setEnabled(False)
+            self.toggle_btn.setText("Deactivate")
+            self.toggle_btn.setProperty("class", "danger")
+        elif active:
+            self.toggle_btn.setEnabled(True)
+            self.toggle_btn.setText("Deactivate")
+            self.toggle_btn.setProperty("class", "danger")
+        else:
+            self.toggle_btn.setEnabled(True)
+            self.toggle_btn.setText("Activate")
+            self.toggle_btn.setProperty("class", "primary")
+        self.toggle_btn.style().unpolish(self.toggle_btn)
+        self.toggle_btn.style().polish(self.toggle_btn)
 
     def _add(self) -> None:
         dialog = SupplierDialog(self, current_user=self.current_user)
@@ -125,9 +159,49 @@ class SuppliersPage(BasePage):
                 return
             service.deactivate(supplier_id)
         else:
+            if not confirm(
+                self, "Activate supplier", f"Activate '{supplier.name}'?"
+            ):
+                return
             service.activate(supplier_id)
         self.session.commit()
         self._reload()
+
+    def _print(self) -> None:
+        import subprocess
+        import sys
+
+        try:
+            service = SupplierService(self.session, self.current_user)
+            suppliers = service.list(self.search_edit.text(), include_inactive=self.show_inactive_check.isChecked())
+            balances = service.outstanding()
+            purchases = service.repo.purchase_count()
+            columns = ["Code", "Name", "Phone", "Email", "Terms", "Purchases", "Outstanding", "Status"]
+            rows = []
+            for supplier in suppliers:
+                rows.append([
+                    supplier.supplier_code,
+                    supplier.name,
+                    supplier.phone or "-",
+                    supplier.email or "-",
+                    supplier.payment_terms or "-",
+                    str(purchases.get(supplier.id, 0)),
+                    format_money(balances.get(supplier.id, 0)),
+                    "Active" if supplier.active else "Inactive",
+                ])
+            path = export_report_pdf("Suppliers", columns, rows, shop_name=report_shop_name(self.session))
+        except Exception as exc:
+            show_error(self, "Print failed", str(exc))
+            return
+        try:
+            if sys.platform == "win32":
+                subprocess.Popen(["explorer", str(path)])
+            elif sys.platform == "darwin":
+                subprocess.Popen(["open", str(path)])
+            else:
+                subprocess.Popen(["xdg-open", str(path)])
+        except OSError:
+            pass
 
     def on_show(self) -> None:
         self._reload()

@@ -250,7 +250,7 @@ def test_profit_applies_stored_discount(session):
         SaleData(
             items=[CartItemData(product_id=product.id, quantity=1,
                                 selling_price=10_000, discount=500)],
-            payments=[SalePaymentData(amount=10_000)],
+            payments=[SalePaymentData(amount=9_500)],
         )
     )
     sale_item = sale.items[0]

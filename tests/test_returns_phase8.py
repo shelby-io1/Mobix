@@ -6,6 +6,7 @@ import pytest
 
 from app.core.exceptions import BusinessRuleError, ValidationError
 from app.models.enums import (
+    CashTransactionType,
     MovementType,
     PaymentMethod,
     ProductType,
@@ -18,6 +19,7 @@ from app.models.inventory import InventoryMovement
 from app.models.product_unit import ProductUnit
 from app.models.returns import Exchange, Return, ReturnItem
 from app.models.sale import Sale
+from app.services.cash_register_service import CashRegisterService
 from app.services.customer_service import CustomerData, CustomerService
 from app.services.inventory_service import InventoryService
 from app.services.product_service import ProductData, ProductService
@@ -305,7 +307,7 @@ def test_cash_refund_capped_at_amount_paid_on_credit_sale(session):
 
 
 # ---- Serialized returns ----
-def test_serialized_return_marks_unit_returned(session):
+def test_serialized_return_restocks_unit(session):
     product = create_product(session, sku="SKU-P8-S1", product_type=ProductType.SERIALIZED, selling_price=15000)
     stock_up_serialized(session, product.id, ["351234567890801"])
     sale = serialized_sale(session, product.id)
@@ -321,11 +323,76 @@ def test_serialized_return_marks_unit_returned(session):
     )
     session.flush()
 
-    assert UnitStatus(unit.status) == UnitStatus.RETURNED
-    assert UnitStatus(sale.units[0].status) == UnitStatus.RETURNED
+    assert UnitStatus(unit.status) == UnitStatus.IN_STOCK
+    assert unit.sale_id is None
     assert returned.items[0].product_unit_id == unit.id
     assert ReturnType(returned.return_type) == ReturnType.FULL
+    assert InventoryService(session).stock_for_product(product) == 1
+    assert InventoryService(session).unit_repo.available_for_product(product.id)[0].id == unit.id
+
+
+def test_returned_serialized_unit_is_resellable(session):
+    product = create_product(session, sku="SKU-P8-S4", product_type=ProductType.SERIALIZED, selling_price=15000)
+    stock_up_serialized(session, product.id, ["351234567890804"])
+    sale = serialized_sale(session, product.id)
+    unit = sale.units[0]
+
+    ReturnService(session).create_return(
+        ReturnData(
+            sale_id=sale.id,
+            items=[ReturnItemData(sale_item_id=sale.items[0].id, quantity=1, product_unit_id=unit.id)],
+            refund_type=RefundType.CASH,
+            refund_amount=15000,
+        )
+    )
+    session.flush()
+    assert InventoryService(session).stock_for_product(product) == 1
+
+    resale = serialized_sale(session, product.id)
+    session.flush()
+    assert resale.units[0].id == unit.id
+    assert UnitStatus(unit.status) == UnitStatus.SOLD
     assert InventoryService(session).stock_for_product(product) == 0
+
+
+def test_cash_return_records_cash_register_refund(session):
+    product = create_product(session)
+    stock_up(session, product.id, 3)
+    register = CashRegisterService(session)
+    opened = register.open_session(opening_cash=50_000)
+
+    sale = paid_sale(session, product.id, quantity=2, price=10000)  # total 20000
+    returned = ReturnService(session).create_return(
+        ReturnData(
+            sale_id=sale.id,
+            items=[ReturnItemData(sale_item_id=sale.items[0].id, quantity=1)],
+            refund_type=RefundType.CASH,
+            refund_amount=10000,
+        )
+    )
+    session.flush()
+
+    txns = register.transactions(opened.id)
+    sale_txns = [
+        t for t in txns
+        if CashTransactionType(t.transaction_type) == CashTransactionType.CASH_SALE
+    ]
+    refund_txns = [
+        t for t in txns
+        if CashTransactionType(t.transaction_type) == CashTransactionType.CASH_REFUND
+    ]
+    assert len(sale_txns) == 1
+    assert round(float(sale_txns[0].amount), 2) == 20000
+    assert len(refund_txns) == 1
+    assert round(float(refund_txns[0].amount), 2) == -10000
+    assert refund_txns[0].reference == returned.return_number
+
+    refunds = [p for p in sale.payments if float(p.amount) < 0]
+    assert len(refunds) == 1
+    assert round(float(refunds[0].amount), 2) == -10000
+    assert round(float(sale.paid), 2) == 10000
+    # Opening 50000 + sale 20000 - refund 10000.
+    assert register.expected_closing(opened) == 60_000
 
 
 def test_serialized_return_rejects_foreign_or_unsold_unit(session):
@@ -488,7 +555,7 @@ def test_exchange_sells_replacement_and_pays_difference(session):
 
     assert returned.is_exchange is True
     assert RefundType(returned.refund_type) == RefundType.EXCHANGE
-    assert UnitStatus(unit.status) == UnitStatus.RETURNED
+    assert UnitStatus(unit.status) == UnitStatus.IN_STOCK
     assert SaleStatus(sale.status) == SaleStatus.RETURNED_FULL
 
     exchange = returned.exchange

@@ -93,6 +93,7 @@ class UserDialog(BaseDialog):
         except MobixError as exc:
             show_error(self, "User save failed", str(exc))
             return False
+        self.session.commit()
         return True
 
     def closeEvent(self, event):  # noqa: N802
@@ -178,6 +179,7 @@ class RoleDialog(BaseDialog):
         except MobixError as exc:
             show_error(self, "Role save failed", str(exc))
             return False
+        self.session.commit()
         return True
 
     def closeEvent(self, event):  # noqa: N802

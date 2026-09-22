@@ -36,6 +36,7 @@ class Return(Base, TimestampMixin):
     )
     refund_amount: Mapped[float] = mapped_column(Numeric(14, 2), default=0, nullable=False)
     store_credit: Mapped[float] = mapped_column(Numeric(14, 2), default=0, nullable=False)
+    warranty_deduction: Mapped[float] = mapped_column(Numeric(14, 2), default=0, nullable=False)
     is_exchange: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     status: Mapped[str] = mapped_column(String(16), default="COMPLETED", nullable=False)
     notes: Mapped[str | None] = mapped_column(Text)

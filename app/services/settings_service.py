@@ -20,6 +20,7 @@ from .base import ServiceBase
 DEFAULT_SETTINGS: dict[str, tuple[str, str, str]] = {
     # key: (value, category, description)
     "theme": ("dark", "general", "Active theme (dark/light)"),
+    "colorful_cards": ("0", "general", "Colorful dashboard stat cards (1/0)"),
     "shop_name": ("Mobix", "business", "Shop name shown on invoices and reports"),
     "shop_address": ("", "business", "Shop address"),
     "shop_phone": ("", "business", "Shop phone number"),
@@ -38,6 +39,7 @@ DEFAULT_SETTINGS: dict[str, tuple[str, str, str]] = {
     "allow_negative_stock": ("0", "inventory", "Allow negative stock (1/0)"),
     "low_stock_alert": ("1", "inventory", "Show low-stock alerts (1/0)"),
     "default_warranty_days": ("0", "warranty", "Default warranty duration in days"),
+    "return_deduction_pct": ("35", "warranty", "Default refund deduction fee (%)"),
     "receipt_paper_size": ("80", "printing", "Receipt paper width (mm)"),
     "backup_directory": ("", "backup", "Backup output directory"),
     "backup_auto_enabled": ("0", "backup", "Enable automatic backups (1/0)"),

@@ -19,6 +19,8 @@ from ...core.exceptions import MobixError
 from ...models.enums import PaymentMethod
 from ...services.expense_service import ExpenseService
 from ...utils.formatters import format_date, format_money
+from ...utils.report_exporter import export_report_pdf, report_shop_name
+from ..components.date_filter import DateFilterBar
 from ..dialogs.base import show_error
 from ..dialogs.expense_dialogs import ExpenseDialog
 from .base import BasePage
@@ -32,8 +34,7 @@ def _make_table(columns: list[str]) -> QTableWidget:
     table.setSelectionMode(QTableWidget.SelectionMode.SingleSelection)
     table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
     table.verticalHeader().setVisible(False)
-    table.horizontalHeader().setStretchLastSection(True)
-    table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
+    table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
     return table
 
 
@@ -65,11 +66,18 @@ class ExpensesPage(BasePage):
         self.search_edit.textChanged.connect(self._reload)
         self.category_combo.currentIndexChanged.connect(lambda _: self._reload())
         self.new_btn.clicked.connect(self._new)
+        self.print_btn = QPushButton("Print")
+        self.print_btn.clicked.connect(self._print)
 
         toolbar.addWidget(self.search_edit, 1)
         toolbar.addWidget(self.category_combo)
+        toolbar.addWidget(self.print_btn)
         toolbar.addWidget(self.new_btn)
         self.content_layout.addLayout(toolbar)
+
+        self.date_filter = DateFilterBar()
+        self.date_filter.filter_changed.connect(self._reload)
+        self.content_layout.addWidget(self.date_filter)
 
         self.table = _make_table(
             ["Date", "Category", "Description", "Reference", "Method", "Amount"]
@@ -93,6 +101,8 @@ class ExpensesPage(BasePage):
         expenses = service.list(
             search=self.search_edit.text(),
             category=self.category_combo.currentData(),
+            start=self.date_filter.start,
+            end=self.date_filter.end,
         )
         self.table.setRowCount(len(expenses))
         for row, expense in enumerate(expenses):
@@ -108,7 +118,7 @@ class ExpensesPage(BasePage):
             self.table.setItem(row, 5, _cell(format_money(expense.amount)))
             self.table.item(row, 0).setData(Qt.ItemDataRole.UserRole, expense.id)
 
-        summary = service.summary()
+        summary = service.summary(start=self.date_filter.start, end=self.date_filter.end)
         self.summary_label.setText(
             f"{len(expenses)} expense(s)  |  Total {format_money(summary['total'])}"
         )
@@ -124,6 +134,43 @@ class ExpensesPage(BasePage):
         except MobixError as exc:
             self.session.rollback()
             show_error(self, "Expense failed", str(exc))
+
+    def _print(self) -> None:
+        import subprocess
+        import sys
+
+        try:
+            service = ExpenseService(self.session, self.current_user)
+            expenses = service.list(
+                search=self.search_edit.text(),
+                category=self.category_combo.currentData(),
+                start=self.date_filter.start,
+                end=self.date_filter.end,
+            )
+            columns = ["Date", "Category", "Description", "Reference", "Method", "Amount"]
+            rows = []
+            for expense in expenses:
+                rows.append([
+                    format_date(expense.expense_date),
+                    expense.category,
+                    expense.description or "-",
+                    expense.reference or "-",
+                    PaymentMethod(expense.payment_method).value.replace("_", " ").title(),
+                    format_money(expense.amount),
+                ])
+            path = export_report_pdf("Expenses", columns, rows, shop_name=report_shop_name(self.session))
+        except Exception as exc:
+            show_error(self, "Print failed", str(exc))
+            return
+        try:
+            if sys.platform == "win32":
+                subprocess.Popen(["explorer", str(path)])
+            elif sys.platform == "darwin":
+                subprocess.Popen(["open", str(path)])
+            else:
+                subprocess.Popen(["xdg-open", str(path)])
+        except OSError:
+            pass
 
     def on_show(self) -> None:
         self._reload()

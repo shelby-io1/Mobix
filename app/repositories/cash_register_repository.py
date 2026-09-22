@@ -23,10 +23,19 @@ class CashRegisterSessionRepository(BaseRepository[CashRegisterSession]):
             .limit(1)
         )
 
-    def list_sessions(self, limit: int = 100) -> list[CashRegisterSession]:
+    def list_sessions(
+        self,
+        limit: int = 100,
+        start=None,
+        end=None,
+    ) -> list[CashRegisterSession]:
         stmt = select(CashRegisterSession).order_by(
             CashRegisterSession.opened_at.desc(), CashRegisterSession.id.desc()
         )
+        if start is not None:
+            stmt = stmt.where(CashRegisterSession.opened_at >= start)
+        if end is not None:
+            stmt = stmt.where(CashRegisterSession.opened_at <= end)
         return list(self.session.scalars(stmt.limit(limit)).all())
 
 

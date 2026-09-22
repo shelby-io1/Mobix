@@ -118,6 +118,9 @@ def generate_invoice_pdf(sale: Sale, settings: dict[str, str] | None = None) -> 
         ["Total", "", "", "", "", _money(sale.total)],
         ["Paid", "", "", "", "", _money(sale.paid)],
     ]
+    if sale.change and sale.change > 0:
+        totals.append(["Cash received", "", "", "", "", _money(sale.paid + sale.change)])
+        totals.append(["Change", "", "", "", "", f"-{_money(sale.change)}"])
     if sale.status == SaleStatus.VOIDED:
         totals.append(["Status", "", "", "", "", "VOIDED"])
     elif sale.balance and sale.balance > 0:

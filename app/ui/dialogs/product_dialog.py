@@ -47,6 +47,9 @@ class ProductDialog(BaseDialog):
         self._build_form()
         if product_id is not None:
             self._load(product_id)
+        else:
+            service = ProductService(self.session, self.current_user)
+            self.sku_edit.setText(service.next_sku())
 
     def _build_form(self) -> None:
         form = QFormLayout()
@@ -54,6 +57,7 @@ class ProductDialog(BaseDialog):
 
         self.name_edit = QLineEdit()
         self.sku_edit = QLineEdit()
+        self.sku_edit.setReadOnly(True)
         self.barcode_edit = QLineEdit()
 
         self.brand_combo = QComboBox()
@@ -97,7 +101,7 @@ class ProductDialog(BaseDialog):
         self.description_edit.setFixedHeight(70)
 
         form.addRow("Name *", self.name_edit)
-        form.addRow("SKU *", self.sku_edit)
+        form.addRow("SKU (auto)", self.sku_edit)
         form.addRow("Barcode", self.barcode_edit)
         form.addRow("Brand", self.brand_combo)
         form.addRow("Category", self.category_combo)

@@ -86,6 +86,24 @@ class ReportService(ServiceBase):
             ).where(*scope)
         ).one()
 
+        line_discounts = _round(
+            self.session.scalar(
+                select(func.coalesce(func.sum(SaleItem.discount), 0))
+                .join(Sale, SaleItem.sale_id == Sale.id)
+                .where(*scope)
+            )
+        )
+
+        gross_subtotal = _round(
+            self.session.scalar(
+                select(func.coalesce(func.sum(SaleItem.selling_price * SaleItem.quantity), 0))
+                .join(Sale, SaleItem.sale_id == Sale.id)
+                .where(*scope)
+            )
+        )
+
+        total_discounts = _round(float(discount) + float(line_discounts))
+
         cogs = _round(
             self.session.scalar(
                 select(func.coalesce(func.sum(SaleItem.cost_price * SaleItem.quantity), 0))
@@ -102,15 +120,18 @@ class ReportService(ServiceBase):
             )
         )
 
-        net_revenue = _round(subtotal - discount)
+        refunds = self.refunds_total(start, end)
+        net_revenue = _round(gross_subtotal - total_discounts - refunds)
         cogs_net = _round(cogs - returned_cogs)
+        credits = _round(float(total) - float(paid))
         return {
             "sales_count": int(count),
-            "subtotal": _round(subtotal),
-            "discounts": _round(discount),
+            "subtotal": gross_subtotal,
+            "discounts": total_discounts,
             "tax": _round(tax),
             "total": _round(total),
             "paid": _round(paid),
+            "credits": credits,
             "net_revenue": net_revenue,
             "cogs": cogs_net,
             "gross_profit": _round(net_revenue - cogs_net),
@@ -132,9 +153,31 @@ class ReportService(ServiceBase):
     def sales_by_day(self, start=None, end=None, limit: int = 60) -> list[dict]:
         self._require_view()
         scope = self._sale_scope(start, end)
-        revenue = dict(
+        gross_subtotal = dict(
             self.session.execute(
-                select(func.date(Sale.sale_date), func.coalesce(func.sum(Sale.subtotal - Sale.discount), 0))
+                select(
+                    func.date(Sale.sale_date),
+                    func.coalesce(func.sum(SaleItem.selling_price * SaleItem.quantity), 0),
+                )
+                .join(Sale, SaleItem.sale_id == Sale.id)
+                .where(*scope)
+                .group_by(func.date(Sale.sale_date))
+            ).all()
+        )
+        sale_discounts = dict(
+            self.session.execute(
+                select(func.date(Sale.sale_date), func.coalesce(func.sum(Sale.discount), 0))
+                .where(*scope)
+                .group_by(func.date(Sale.sale_date))
+            ).all()
+        )
+        line_discounts = dict(
+            self.session.execute(
+                select(
+                    func.date(Sale.sale_date),
+                    func.coalesce(func.sum(SaleItem.discount), 0),
+                )
+                .join(Sale, SaleItem.sale_id == Sale.id)
                 .where(*scope)
                 .group_by(func.date(Sale.sale_date))
             ).all()
@@ -150,6 +193,18 @@ class ReportService(ServiceBase):
                 .group_by(func.date(Sale.sale_date))
             ).all()
         )
+        returned_cogs = dict(
+            self.session.execute(
+                select(
+                    func.date(Sale.sale_date),
+                    func.coalesce(func.sum(ReturnItem.quantity * SaleItem.cost_price), 0),
+                )
+                .join(SaleItem, ReturnItem.sale_item_id == SaleItem.id)
+                .join(Sale, SaleItem.sale_id == Sale.id)
+                .where(*scope)
+                .group_by(func.date(Sale.sale_date))
+            ).all()
+        )
         counts = dict(
             self.session.execute(
                 select(func.date(Sale.sale_date), func.count(Sale.id))
@@ -157,16 +212,27 @@ class ReportService(ServiceBase):
                 .group_by(func.date(Sale.sale_date))
             ).all()
         )
-        keys = sorted(set(revenue) | set(cogs) | set(counts))[-limit:]
-        return [
-            {
+        keys = sorted(
+            set(gross_subtotal) | set(sale_discounts) | set(line_discounts)
+            | set(cogs) | set(returned_cogs) | set(counts)
+        )[-limit:]
+        result = []
+        for key in keys:
+            gross = _round(gross_subtotal.get(key, 0))
+            total_disc = _round(
+                float(sale_discounts.get(key, 0)) + float(line_discounts.get(key, 0))
+            )
+            revenue = _round(gross - total_disc)
+            cogs_val = _round(cogs.get(key, 0))
+            ret_cogs = _round(returned_cogs.get(key, 0))
+            profit = _round(revenue - cogs_val + ret_cogs)
+            result.append({
                 "date": key,
                 "sales": int(counts.get(key, 0)),
-                "revenue": _round(revenue.get(key, 0)),
-                "profit": _round(revenue.get(key, 0) - cogs.get(key, 0)),
-            }
-            for key in keys
-        ]
+                "revenue": revenue,
+                "profit": profit,
+            })
+        return result
 
     def sales_by_product(self, start=None, end=None, limit: int = 50) -> list[dict]:
         self._require_view()
@@ -282,7 +348,12 @@ class ReportService(ServiceBase):
         self._require_view()
         self._require_view()
         products = int(
-            self.session.scalar(select(func.count()).select_from(Product)) or 0
+            self.session.scalar(
+                select(func.count())
+                .select_from(Product)
+                .where(Product.active.is_(True))
+            )
+            or 0
         )
         row = self.session.execute(
             select(
@@ -299,7 +370,10 @@ class ReportService(ServiceBase):
                 select(func.count())
                 .select_from(Inventory)
                 .join(Product, Product.id == Inventory.product_id)
-                .where(Inventory.quantity <= Product.minimum_stock)
+                .where(
+                    Product.active.is_(True),
+                    Inventory.quantity <= Product.minimum_stock,
+                )
             )
             or 0
         )
@@ -308,7 +382,10 @@ class ReportService(ServiceBase):
                 select(func.count())
                 .select_from(Inventory)
                 .join(Product, Product.id == Inventory.product_id)
-                .where(Inventory.quantity <= 0)
+                .where(
+                    Product.active.is_(True),
+                    Inventory.quantity <= 0,
+                )
             )
             or 0
         )

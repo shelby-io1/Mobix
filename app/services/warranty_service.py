@@ -9,7 +9,7 @@ from sqlalchemy import select
 
 from ..core.constants import AUDIT_WARRANTY_CLAIMED, AUDIT_WARRANTY_CREATED
 from ..core.exceptions import BusinessRuleError, ValidationError
-from ..models.enums import WarrantyClaimStatus, WarrantyStatus
+from ..models.enums import ProductType, WarrantyClaimStatus, WarrantyStatus
 from ..models.product import Product
 from ..models.product_unit import ProductUnit
 from ..models.sale import Sale
@@ -191,3 +191,49 @@ class WarrantyService(ServiceBase):
     def list_claims(self, warranty_id: int) -> list[WarrantyClaim]:
         self.require_permission("WARRANTY_VIEW")
         return self.claim_repo.list_for_warranty(warranty_id)
+
+    def is_warranty_expired_for_sale(self, sale: Sale) -> bool:
+        """Return True if every warranty on this sale has expired.
+
+        Only returns True when warranty records exist AND all of them are
+        expired (or void).  Returns False when no warranty was ever created,
+        so the refund deduction fee is not auto-applied.
+        """
+        from datetime import date as _date
+
+        self.expire_overdue()
+        today = _date.today()
+        items = sale.items
+        if not items:
+            return False
+
+        has_warranty = False
+        for item in items:
+            product = item.product
+            if product is None:
+                continue
+            if product.product_type == ProductType.SERIALIZED and item.product_unit_id:
+                w = self.session.scalar(
+                    select(Warranty).where(
+                        Warranty.product_unit_id == item.product_unit_id,
+                    ).order_by(Warranty.warranty_end.desc())
+                )
+                if w is None:
+                    continue
+                has_warranty = True
+                if w.status == WarrantyStatus.ACTIVE and w.warranty_end >= today:
+                    return False
+            else:
+                w = self.session.scalar(
+                    select(Warranty).where(
+                        Warranty.sale_id == sale.id,
+                        Warranty.product_id == product.id,
+                    ).order_by(Warranty.warranty_end.desc())
+                )
+                if w is None:
+                    continue
+                has_warranty = True
+                if w.status == WarrantyStatus.ACTIVE and w.warranty_end >= today:
+                    return False
+
+        return has_warranty

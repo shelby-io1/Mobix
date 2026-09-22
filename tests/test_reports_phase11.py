@@ -283,6 +283,26 @@ def test_inventory_report(session):
     assert inv["low_stock"] == 1
 
 
+def test_inventory_report_excludes_inactive_products(session):
+    active = _product(session, "RPT-INV-ACTIVE", minimum_stock=5)
+    _stock_up(session, active.id, 8)
+    inactive = _product(session, "RPT-INV-INACTIVE", minimum_stock=5)
+    _stock_up(session, inactive.id, 2)
+    ProductService(session).deactivate(inactive.id)
+    session.flush()
+
+    service = ReportService(session)
+    inv = service.inventory_report()
+    assert inv["products"] == 1
+    assert inv["total_units"] == pytest.approx(8)
+    assert inv["low_stock"] == 0
+    assert inv["out_of_stock"] == 0
+
+    kpis = service.kpis()
+    assert kpis["products"] == 1
+    assert kpis["total_units"] == pytest.approx(8)
+
+
 def test_stock_levels_low_only(session):
     low = _product(session, "RPT-LOW1", minimum_stock=5)
     _stock_up(session, low.id, 3)

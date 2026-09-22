@@ -4,10 +4,10 @@ from __future__ import annotations
 
 import sys
 
-from PySide6.QtGui import QFont
+from PySide6.QtGui import QFont, QIcon
 from PySide6.QtWidgets import QApplication, QMessageBox
 
-from .config import get_settings
+from .config import get_paths, get_settings
 from .database import create_session, init_database
 from .logging_config import get_logger, setup_logging
 from .theme import ThemeManager
@@ -46,6 +46,9 @@ def build_application(argv: list[str] | None = None) -> QApplication:
     app.setOrganizationName("Mobix")
     app.setStyle("Fusion")
     app.setFont(QFont("Segoe UI", 10))
+    icon_path = get_paths().base_dir / "icon.png"
+    if icon_path.exists():
+        app.setWindowIcon(QIcon(str(icon_path)))
 
     setup_logging()
     install_exception_hook()

@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from contextlib import contextmanager
 
-from sqlalchemy import create_engine, event
+from sqlalchemy import create_engine, event, inspect, text
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.pool import NullPool
@@ -28,7 +28,7 @@ def get_engine() -> Engine:
     if _engine is None:
         _engine = create_engine(
             database_url(),
-            connect_args={"check_same_thread": False},
+            connect_args={"check_same_thread": False, "timeout": 30},
             future=True,
             # Desktop app: every session uses its own SQLite connection.
             # A capped pool (default 15) would be exhausted once enough
@@ -89,6 +89,29 @@ def init_database() -> None:
 
     run_migrations(engine)
     logger.info("Database ready.")
+
+
+def clear_business_data() -> None:
+    """Delete all business data while preserving users, roles, permissions,
+    settings and schema metadata."""
+    _KEEP = {
+        "users",
+        "roles",
+        "permissions",
+        "role_permissions",
+        "settings",
+        "schema_migrations",
+    }
+    engine = get_engine()
+    inspector = inspect(engine)
+    tables = inspector.get_table_names()
+    with engine.begin() as conn:
+        conn.execute(text("PRAGMA foreign_keys = OFF"))
+        for table in tables:
+            if table not in _KEEP:
+                conn.execute(text(f'DELETE FROM "{table}"'))
+        conn.execute(text("PRAGMA foreign_keys = ON"))
+    logger.info("Business data cleared.")
 
 
 def dispose_engine() -> None:

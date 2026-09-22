@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from PySide6.QtCore import QTimer, Qt
 from PySide6.QtWidgets import (
+    QCheckBox,
     QComboBox,
     QHBoxLayout,
     QHeaderView,
@@ -37,10 +38,7 @@ def _make_table(columns: list[str]) -> QTableWidget:
     table.setSelectionMode(QTableWidget.SelectionMode.SingleSelection)
     table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
     table.verticalHeader().setVisible(False)
-    table.horizontalHeader().setStretchLastSection(True)
-    table.horizontalHeader().setSectionResizeMode(
-        QHeaderView.ResizeMode.Interactive
-    )
+    table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
     return table
 
 
@@ -61,7 +59,7 @@ class ProductsTab(QWidget):
         self._debounce.timeout.connect(self._reload)
 
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setContentsMargins(16, 16, 16, 16)
         layout.setSpacing(10)
 
         toolbar = QHBoxLayout()
@@ -78,6 +76,9 @@ class ProductsTab(QWidget):
         self.brand_combo.currentIndexChanged.connect(lambda _: self._reload())
         self.type_combo.currentIndexChanged.connect(lambda _: self._reload())
 
+        self.include_inactive_check = QCheckBox("Include inactive")
+        self.include_inactive_check.toggled.connect(lambda _: self._reload())
+
         self.add_btn = QPushButton("Add product")
         self.add_btn.setProperty("class", "primary")
         self.edit_btn = QPushButton("Edit")
@@ -91,6 +92,7 @@ class ProductsTab(QWidget):
         toolbar.addWidget(self.category_combo)
         toolbar.addWidget(self.brand_combo)
         toolbar.addWidget(self.type_combo)
+        toolbar.addWidget(self.include_inactive_check)
         toolbar.addWidget(self.add_btn)
         toolbar.addWidget(self.edit_btn)
         toolbar.addWidget(self.delete_btn)
@@ -99,7 +101,20 @@ class ProductsTab(QWidget):
         self.table = _make_table(
             ["SKU", "Name", "Brand", "Category", "Type", "Cost", "Sell", "Stock", "Warranty", "Status"]
         )
+        header = self.table.horizontalHeader()
+        header.setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
+        header.setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
+        self.table.setColumnWidth(0, 90)
+        self.table.setColumnWidth(2, 100)
+        self.table.setColumnWidth(3, 110)
+        self.table.setColumnWidth(4, 90)
+        self.table.setColumnWidth(5, 80)
+        self.table.setColumnWidth(6, 80)
+        self.table.setColumnWidth(7, 70)
+        self.table.setColumnWidth(8, 70)
+        self.table.setColumnWidth(9, 80)
         self.table.doubleClicked.connect(lambda _: self._edit())
+        self.table.itemSelectionChanged.connect(self._update_toggle_button)
         layout.addWidget(self.table, 1)
 
         self._reload_combos()
@@ -132,6 +147,7 @@ class ProductsTab(QWidget):
             category_id=self.category_combo.currentData(),
             brand_id=self.brand_combo.currentData(),
             product_type=self.type_combo.currentData(),
+            include_inactive=self.include_inactive_check.isChecked(),
         )
         stock = InventoryService(self.session, self.current_user).stock_for_products(list(products))
 
@@ -159,6 +175,25 @@ class ProductsTab(QWidget):
         item = self.table.item(row, 0)
         return item.data(Qt.ItemDataRole.UserRole) if item else None
 
+    def _selected_product_active(self) -> bool:
+        row = self.table.currentRow()
+        if row < 0:
+            return True
+        status_item = self.table.item(row, 9)
+        if status_item is None:
+            return True
+        return status_item.text() == "Active"
+
+    def _update_toggle_button(self) -> None:
+        if self._selected_product_active():
+            self.delete_btn.setText("Deactivate")
+            self.delete_btn.setProperty("class", "danger")
+        else:
+            self.delete_btn.setText("Activate")
+            self.delete_btn.setProperty("class", "primary")
+        self.delete_btn.style().unpolish(self.delete_btn)
+        self.delete_btn.style().polish(self.delete_btn)
+
     def _add(self) -> None:
         dialog = ProductDialog(self, current_user=self.current_user)
         if dialog.exec():
@@ -180,14 +215,23 @@ class ProductsTab(QWidget):
             return
         service = ProductService(self.session, self.current_user)
         product = service.get(product_id)
-        if not confirm(
-            self,
-            "Deactivate product",
-            f"Deactivate '{product.name}'?\nIt will no longer appear in new sales.",
-            destructive=True,
-        ):
-            return
-        service.deactivate(product_id)
+        if product.active:
+            if not confirm(
+                self,
+                "Deactivate product",
+                f"Deactivate '{product.name}'?\nIt will no longer appear in new sales.",
+                destructive=True,
+            ):
+                return
+            service.deactivate(product_id)
+        else:
+            if not confirm(
+                self,
+                "Activate product",
+                f"Activate '{product.name}'?",
+            ):
+                return
+            service.activate(product_id)
         self.session.commit()
         self._reload()
 
@@ -198,7 +242,7 @@ class CategoriesTab(QWidget):
         self.current_user = current_user
         self.session = create_session()
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setContentsMargins(16, 16, 16, 16)
         layout.setSpacing(10)
 
         toolbar = QHBoxLayout()
@@ -275,7 +319,7 @@ class BrandsTab(QWidget):
         self.current_user = current_user
         self.session = create_session()
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setContentsMargins(16, 16, 16, 16)
         layout.setSpacing(10)
 
         toolbar = QHBoxLayout()

@@ -22,7 +22,9 @@ from ...services.inventory_service import InventoryService
 from ...services.product_service import ProductService
 from ...services.unit_service import ProductUnitService
 from ...utils.formatters import format_date, format_money
-from ..dialogs.base import show_warning
+from ...utils.report_exporter import export_report_pdf, report_shop_name
+from ..components.date_filter import DateFilterBar
+from ..dialogs.base import show_error, show_warning
 from ..dialogs.stock_dialogs import AdjustStockDialog, RegisterUnitsDialog, UnitStatusDialog
 from .base import BasePage
 
@@ -48,8 +50,7 @@ def _make_table(columns: list[str]) -> QTableWidget:
     table.setSelectionMode(QTableWidget.SelectionMode.SingleSelection)
     table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
     table.verticalHeader().setVisible(False)
-    table.horizontalHeader().setStretchLastSection(True)
-    table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
+    table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
     return table
 
 
@@ -92,10 +93,14 @@ class StockPage(BasePage):
         self.status_combo.currentIndexChanged.connect(lambda _: self._reload())
         self.adjust_btn.clicked.connect(self._adjust)
         self.units_btn.clicked.connect(self._add_units)
+        self.print_btn = QPushButton("Print")
+        self.print_btn.setEnabled(not self._print_disabled)
+        self.print_btn.clicked.connect(self._print)
 
         toolbar.addWidget(self.search_edit, 1)
         toolbar.addWidget(self.category_combo)
         toolbar.addWidget(self.status_combo)
+        toolbar.addWidget(self.print_btn)
         toolbar.addWidget(self.adjust_btn)
         toolbar.addWidget(self.units_btn)
         self.content_layout.addLayout(toolbar)
@@ -179,6 +184,48 @@ class StockPage(BasePage):
         if dialog.exec():
             self.session.commit()
             self._reload()
+
+    def _print(self) -> None:
+        import subprocess
+        import sys
+
+        try:
+            products = ProductService(self.session, self.current_user).list_filtered(
+                search=self.search_edit.text(),
+                category_id=self.category_combo.currentData(),
+            )
+            inventory = InventoryService(self.session, self.current_user)
+            stock = inventory.stock_for_products(list(products))
+            status_filter = self.status_combo.currentData()
+            columns = ["SKU", "Name", "Category", "Type", "Available", "Min", "Status"]
+            rows = []
+            for product in products:
+                quantity = stock.get(product.id, 0)
+                status = _product_status(quantity, product.minimum_stock or 0)
+                if status_filter and status != status_filter:
+                    continue
+                rows.append([
+                    product.sku,
+                    product.name,
+                    product.category.name if product.category else "",
+                    "Serialized" if product.product_type == ProductType.SERIALIZED else "Non-serialized",
+                    str(quantity),
+                    str(product.minimum_stock or 0),
+                    status,
+                ])
+            path = export_report_pdf("Stock", columns, rows, shop_name=report_shop_name(self.session))
+        except Exception as exc:
+            show_error(self, "Print failed", str(exc))
+            return
+        try:
+            if sys.platform == "win32":
+                subprocess.Popen(["explorer", str(path)])
+            elif sys.platform == "darwin":
+                subprocess.Popen(["open", str(path)])
+            else:
+                subprocess.Popen(["xdg-open", str(path)])
+        except OSError:
+            pass
 
     def on_show(self) -> None:
         self._reload_combos()
@@ -317,6 +364,10 @@ class MovementsPage(BasePage):
         toolbar.addStretch(1)
         self.content_layout.addLayout(toolbar)
 
+        self.date_filter = DateFilterBar()
+        self.date_filter.filter_changed.connect(self._reload)
+        self.content_layout.addWidget(self.date_filter)
+
         self.table = _make_table(
             ["Timestamp", "Type", "Product", "Qty", "Reference", "Reason", "User"]
         )
@@ -343,6 +394,10 @@ class MovementsPage(BasePage):
             movement_type=self.type_combo.currentData(),
             limit=1000,
         )
+        if self.date_filter.start:
+            movements = [m for m in movements if m.timestamp and m.timestamp >= self.date_filter.start]
+        if self.date_filter.end:
+            movements = [m for m in movements if m.timestamp and m.timestamp < self.date_filter.end]
         product_names = {p.id: p.name for p in ProductService(self.session, self.current_user).list()}
         user_names = {
             user.id: user.full_name

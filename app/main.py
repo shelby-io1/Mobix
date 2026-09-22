@@ -11,7 +11,6 @@ import sys
 from app.core.application import build_application
 from app.core.database import create_session
 from app.services.auth_service import AuthService
-from app.ui.dialogs.login_dialog import LoginDialog
 from app.ui.dialogs.owner_setup_dialog import OwnerSetupDialog
 from app.ui.main_window import MainWindow
 
@@ -25,19 +24,14 @@ def main() -> int:
     finally:
         session.close()
 
-    user = None
-    if has_users:
-        dialog = LoginDialog()
-        if dialog.exec() != dialog.DialogCode.Accepted or dialog.user is None:
-            return 0
-        user = dialog.user
-    else:
+    window = MainWindow(app)
+
+    if not has_users:
         setup = OwnerSetupDialog()
         if setup.exec() != setup.DialogCode.Accepted or setup.user is None:
             return 0
-        user = setup.user
+        window.complete_setup(setup.user)
 
-    window = MainWindow(app, current_user=user)
     window.show()
     exit_code = app.exec()
     return exit_code

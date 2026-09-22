@@ -103,6 +103,36 @@ class CustomerService(ServiceBase):
         self.require_permission("CUSTOMERS_VIEW")
         return self.repo.count()
 
+    # ---- POS walk-in helpers ----
+    def get_or_create_by_name(self, name: str, phone: str | None = None) -> Customer:
+        """Return the customer matching ``name`` or create a new one.
+
+        Used by the POS walk-in flow so a typed name becomes a real
+        customer record visible in the Customers section.
+        """
+        name = name.strip()
+        if not name:
+            raise ValidationError("Customer name is required.")
+        existing = self.repo.find_by_name(name)
+        if existing is not None:
+            if phone and not existing.phone:
+                existing.phone = phone
+            return existing
+        return self.create(CustomerData(customer_code=self._next_code(), name=name, phone=phone))
+
+    def _next_code(self) -> str:
+        """Generate the next unique ``CUS-####`` customer code."""
+        counter = int(self.repo.count())
+        while True:
+            counter += 1
+            code = f"CUS-{counter:04d}"
+            if self.repo.get_by_code(code) is None:
+                return code
+
+    def next_code(self) -> str:
+        """Return the next available auto-generated ``CUS-####`` code."""
+        return self._next_code()
+
     def deactivate(self, customer_id: int) -> Customer:
         self.require_permission("CUSTOMERS_MANAGE")
         customer = self.repo.get_or_404(customer_id)

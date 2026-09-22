@@ -18,6 +18,8 @@ from ...core.exceptions import MobixError
 from ...models.enums import PaymentMethod
 from ...services.customer_service import CustomerService
 from ...utils.formatters import format_date, format_money
+from ...utils.report_exporter import export_report_pdf, report_shop_name
+from ..components.date_filter import DateFilterBar
 from ..dialogs.base import show_error, show_info
 from ..dialogs.purchase_dialogs import PaymentDialog
 from .base import BasePage
@@ -31,8 +33,7 @@ def _make_table(columns: list[str]) -> QTableWidget:
     table.setSelectionMode(QTableWidget.SelectionMode.SingleSelection)
     table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
     table.verticalHeader().setVisible(False)
-    table.horizontalHeader().setStretchLastSection(True)
-    table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
+    table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
     return table
 
 
@@ -55,12 +56,16 @@ class CreditPage(BasePage):
         header = QHBoxLayout()
         self.total_label = QLabel()
         self.total_label.setObjectName("pageTitle")
+        self.print_btn = QPushButton("Print")
+        self.print_btn.setEnabled(not self._print_disabled)
         self.redeem_btn = QPushButton("Redeem store credit")
         self.redeem_btn.clicked.connect(self._redeem_store_credit)
         self.pay_btn = QPushButton("Receive payment")
         self.pay_btn.setProperty("class", "primary")
         self.pay_btn.clicked.connect(self._receive_payment)
+        self.print_btn.clicked.connect(self._print)
         header.addWidget(self.total_label, 1)
+        header.addWidget(self.print_btn)
         header.addWidget(self.redeem_btn)
         header.addWidget(self.pay_btn)
         self.content_layout.addLayout(header)
@@ -69,6 +74,10 @@ class CreditPage(BasePage):
         self.search_edit.setPlaceholderText("Search customer...")
         self.search_edit.textChanged.connect(self._reload)
         self.content_layout.addWidget(self.search_edit)
+
+        self.date_filter = DateFilterBar()
+        self.date_filter.filter_changed.connect(self._reload)
+        self.content_layout.addWidget(self.date_filter)
 
         self.table = _make_table(
             ["Customer", "Phone", "Outstanding", "Credit limit", "Store credit", "Over limit"]
@@ -106,9 +115,13 @@ class CreditPage(BasePage):
         self.total_label.setText(f"Total receivables: <b>{format_money(service.total_receivables())}</b>")
 
         recent: list = []
-        for customer_id in balances:
-            recent.extend(service.payment_history(customer_id, limit=50))
+        for c in service.search(self.search_edit.text()):
+            recent.extend(service.payment_history(c.id, limit=50))
         recent.sort(key=lambda p: p.payment_date, reverse=True)
+        if self.date_filter.start:
+            recent = [p for p in recent if p.payment_date and p.payment_date >= self.date_filter.start]
+        if self.date_filter.end:
+            recent = [p for p in recent if p.payment_date and p.payment_date < self.date_filter.end]
         recent = recent[:200]
 
         self.payments_table.setRowCount(len(recent))
@@ -118,7 +131,7 @@ class CreditPage(BasePage):
                 row, 1, _cell(payment.sale.customer.name if payment.sale and payment.sale.customer else "-")
             )
             self.payments_table.setItem(
-                row, 2, _cell(PaymentMethod(payment.method).value.replace("_", " ").title())
+                row, 2, _cell((payment.method.value if hasattr(payment.method, "value") else str(payment.method)).replace("_", " ").title())
             )
             self.payments_table.setItem(row, 3, _cell(format_money(payment.amount)))
             self.payments_table.setItem(row, 4, _cell(payment.reference or "-"))
@@ -192,6 +205,44 @@ class CreditPage(BasePage):
             self._reload()
         except MobixError as exc:
             show_error(self, "Redemption failed", str(exc))
+
+    def _print(self) -> None:
+        import subprocess
+        import sys
+
+        try:
+            service = CustomerService(self.session, self.current_user)
+            balances = service.outstanding_map()
+            customers = [
+                c for c in service.search(self.search_edit.text()) if c.id in balances
+            ]
+            customers.sort(key=lambda c: balances[c.id], reverse=True)
+            columns = ["Customer", "Phone", "Outstanding", "Credit limit", "Store credit", "Over limit"]
+            rows = []
+            for customer in customers:
+                outstanding = balances[customer.id]
+                limit = float(customer.credit_limit or 0)
+                rows.append([
+                    customer.name,
+                    customer.phone or "-",
+                    format_money(outstanding),
+                    format_money(limit),
+                    format_money(service.store_credit_balance(customer.id)),
+                    "Yes" if outstanding > limit > 0 else "-",
+                ])
+            path = export_report_pdf("Receivables", columns, rows, shop_name=report_shop_name(self.session))
+        except Exception as exc:
+            show_error(self, "Print failed", str(exc))
+            return
+        try:
+            if sys.platform == "win32":
+                subprocess.Popen(["explorer", str(path)])
+            elif sys.platform == "darwin":
+                subprocess.Popen(["open", str(path)])
+            else:
+                subprocess.Popen(["xdg-open", str(path)])
+        except OSError:
+            pass
 
     def on_show(self) -> None:
         self._reload()

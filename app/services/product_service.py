@@ -150,6 +150,15 @@ class ProductService(ServiceBase):
         self.require_permission("PRODUCTS_VIEW")
         return self.repo.count()
 
+    def next_sku(self) -> str:
+        """Return the next available auto-generated SKU (``SKU-####``)."""
+        counter = int(self.repo.count())
+        while True:
+            counter += 1
+            sku = f"SKU-{counter:04d}"
+            if self.repo.get_by_sku(sku) is None:
+                return sku
+
     def deactivate(self, product_id: int) -> Product:
         self.require_permission("PRODUCTS_MANAGE")
         product = self.repo.get_or_404(product_id)

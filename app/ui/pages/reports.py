@@ -10,6 +10,7 @@ from PySide6.QtCore import QDate, Qt
 from PySide6.QtWidgets import (
     QCheckBox,
     QDateEdit,
+    QGridLayout,
     QHBoxLayout,
     QHeaderView,
     QLabel,
@@ -26,12 +27,11 @@ from ...services.report_service import ReportService
 from ...services.settings_service import SettingsService
 from ...utils.formatters import format_int, format_money
 from ...utils.report_exporter import (
-    export_report_excel,
     export_report_pdf,
-    print_report,
     report_shop_name,
 )
 from ..components.cards import StatCard
+from ..dialogs.base import show_error
 from .base import BasePage
 
 
@@ -43,8 +43,8 @@ def _make_table(columns: list[str]) -> QTableWidget:
     table.setSelectionMode(QTableWidget.SelectionMode.SingleSelection)
     table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
     table.verticalHeader().setVisible(False)
-    table.horizontalHeader().setStretchLastSection(True)
-    table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
+    table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
+    table.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
     return table
 
 
@@ -103,11 +103,12 @@ class _ReportTab(QWidget):
         self._cards: list[tuple[str, str]] = []  # (key, label)
 
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(8, 8, 8, 8)
+        layout.setContentsMargins(16, 16, 16, 16)
         layout.setSpacing(12)
 
         if show_range:
             toolbar = QHBoxLayout()
+            toolbar.setSpacing(6)
             self.from_edit = QDateEdit()
             self.from_edit.setCalendarPopup(True)
             self.to_edit = QDateEdit()
@@ -121,6 +122,19 @@ class _ReportTab(QWidget):
             all_btn = QPushButton("All time")
             refresh_btn = QPushButton("Refresh")
             refresh_btn.setProperty("class", "primary")
+            for btn, min_width in (
+                (today_btn, 80),
+                (month_btn, 108),
+                (year_btn, 92),
+                (all_btn, 80),
+                (refresh_btn, 92),
+            ):
+                btn.setProperty("compact", "true")
+                btn.setMinimumWidth(min_width)
+            self.from_edit.setProperty("compact", "true")
+            self.to_edit.setProperty("compact", "true")
+            self.from_edit.setMinimumWidth(104)
+            self.to_edit.setMinimumWidth(104)
             for btn, handler in (
                 (today_btn, self._today),
                 (month_btn, self._this_month),
@@ -137,9 +151,9 @@ class _ReportTab(QWidget):
             toolbar.addWidget(self.to_edit)
             layout.addLayout(toolbar)
 
-        self.cards_host = QHBoxLayout()
-        self.cards_host.setSpacing(10)
-        self.cards_host.addStretch(1)
+        self.cards_host = QGridLayout()
+        self.cards_host.setHorizontalSpacing(12)
+        self.cards_host.setVerticalSpacing(12)
         layout.addLayout(self.cards_host)
 
         self.extra_host = QVBoxLayout()
@@ -150,14 +164,8 @@ class _ReportTab(QWidget):
 
         buttons = QHBoxLayout()
         buttons.addStretch(1)
-        self.pdf_btn = QPushButton("Export PDF")
-        self.xlsx_btn = QPushButton("Export Excel")
         self.print_btn = QPushButton("Print")
-        self.pdf_btn.clicked.connect(self._export_pdf)
-        self.xlsx_btn.clicked.connect(self._export_excel)
         self.print_btn.clicked.connect(self._print)
-        buttons.addWidget(self.pdf_btn)
-        buttons.addWidget(self.xlsx_btn)
         buttons.addWidget(self.print_btn)
         layout.addLayout(buttons)
 
@@ -202,23 +210,30 @@ class _ReportTab(QWidget):
         self.refresh()
 
     # ---- Export ----
-    def _export_pdf(self):
-        rows = self.export_rows()
-        path = export_report_pdf(
-            f"{self.title} Report",
-            self.columns,
-            rows,
-            shop_name=report_shop_name(self.session),
-        )
-        print(f"PDF exported: {path}")
-
-    def _export_excel(self):
-        rows = self.export_rows()
-        path = export_report_excel(f"{self.title} Report", self.columns, rows)
-        print(f"Excel exported: {path}")
-
     def _print(self):
-        print_report(self.title, self.columns, self.export_rows(), self)
+        import subprocess
+        import sys
+
+        rows = self.export_rows()
+        try:
+            path = export_report_pdf(
+                f"{self.title} Report",
+                self.columns,
+                rows,
+                shop_name=report_shop_name(self.session),
+            )
+        except Exception as exc:
+            show_error(self, "Export failed", str(exc))
+            return
+        try:
+            if sys.platform == "win32":
+                subprocess.Popen(["explorer", str(path)])
+            elif sys.platform == "darwin":
+                subprocess.Popen(["open", str(path)])
+            else:
+                subprocess.Popen(["xdg-open", str(path)])
+        except OSError:
+            pass
 
     def export_rows(self) -> list[list]:
         rows = []
@@ -229,16 +244,20 @@ class _ReportTab(QWidget):
     # ---- Cards ----
     def set_cards(self, cards: list[tuple[str, str]]) -> None:
         self._cards = cards
-        while self.cards_host.count() > 1:
+        while self.cards_host.count() > 0:
             item = self.cards_host.takeAt(0)
             widget = item.widget()
             if widget is not None:
                 widget.deleteLater()
-        for key, label in cards:
+        cards_per_row = 4
+        for index, (key, label) in enumerate(cards):
             card = StatCard(label, "-")
             card.setObjectName("statCard")
-            self.cards_host.insertWidget(self.cards_host.count() - 1, card)
+            row, col = divmod(index, cards_per_row)
+            self.cards_host.addWidget(card, row, col)
             setattr(self, f"card_{key}", card)
+        for col in range(cards_per_row):
+            self.cards_host.setColumnStretch(col, 1)
 
     def update_cards(self, values: dict[str, str]) -> None:
         for key, _label in self._cards:
@@ -284,6 +303,7 @@ class SalesTab(_ReportTab):
                 ("revenue", "Net revenue"),
                 ("discounts", "Discounts"),
                 ("tax", "Tax"),
+                ("credits", "Receivables"),
                 ("cogs", "Cost of goods"),
                 ("profit", "Gross profit"),
                 ("avg", "Average sale"),
@@ -295,6 +315,7 @@ class SalesTab(_ReportTab):
                 "revenue": self.money(summary["net_revenue"]),
                 "discounts": self.money(summary["discounts"]),
                 "tax": self.money(summary["tax"]),
+                "credits": self.money(summary["credits"]),
                 "cogs": self.money(summary["cogs"]),
                 "profit": self.money(summary["gross_profit"]),
                 "avg": self.money(summary["avg_sale"]),

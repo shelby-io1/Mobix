@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QDate, Qt
 from PySide6.QtWidgets import (
     QHBoxLayout,
     QHeaderView,
@@ -10,6 +10,7 @@ from PySide6.QtWidgets import (
     QPushButton,
     QTableWidget,
     QTableWidgetItem,
+    QDateEdit,
 )
 
 from ...core.database import create_session
@@ -17,6 +18,7 @@ from ...core.exceptions import MobixError
 from ...models.enums import CashSessionStatus, CashTransactionType
 from ...services.cash_register_service import CashRegisterService
 from ...utils.formatters import format_date, format_money
+from ...utils.report_exporter import export_report_pdf, report_shop_name
 from ..dialogs.base import show_error
 from ..dialogs.cash_register_dialogs import (
     AdjustCashDialog,
@@ -34,8 +36,7 @@ def _make_table(columns: list[str]) -> QTableWidget:
     table.setSelectionMode(QTableWidget.SelectionMode.SingleSelection)
     table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
     table.verticalHeader().setVisible(False)
-    table.horizontalHeader().setStretchLastSection(True)
-    table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
+    table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
     return table
 
 
@@ -69,12 +70,57 @@ class CashRegisterPage(BasePage):
         self.open_btn.clicked.connect(self._open_session)
         self.close_btn.clicked.connect(self._close_session)
         self.adjust_btn.clicked.connect(self._adjust)
+        self.print_btn = QPushButton("Print")
+        self.print_btn.clicked.connect(self._print)
 
         toolbar.addWidget(self.status_label, 1)
+        toolbar.addWidget(self.print_btn)
         toolbar.addWidget(self.adjust_btn)
         toolbar.addWidget(self.close_btn)
         toolbar.addWidget(self.open_btn)
         self.content_layout.addLayout(toolbar)
+
+        range_toolbar = QHBoxLayout()
+        range_toolbar.setSpacing(6)
+        self.from_edit = QDateEdit()
+        self.from_edit.setCalendarPopup(True)
+        self.to_edit = QDateEdit()
+        self.to_edit.setCalendarPopup(True)
+        today = QDate.currentDate()
+        self.to_edit.setDate(today)
+        self.from_edit.setDate(QDate(today.year(), today.month(), 1))
+        self.from_edit.dateChanged.connect(lambda _: self._reload())
+        self.to_edit.dateChanged.connect(lambda _: self._reload())
+        today_btn = QPushButton("Today")
+        month_btn = QPushButton("This month")
+        year_btn = QPushButton("This year")
+        all_btn = QPushButton("All time")
+        for btn, min_width in (
+            (today_btn, 80),
+            (month_btn, 108),
+            (year_btn, 92),
+            (all_btn, 80),
+        ):
+            btn.setProperty("compact", "true")
+            btn.setMinimumWidth(min_width)
+        self.from_edit.setProperty("compact", "true")
+        self.to_edit.setProperty("compact", "true")
+        self.from_edit.setMinimumWidth(104)
+        self.to_edit.setMinimumWidth(104)
+        today_btn.clicked.connect(self._today)
+        month_btn.clicked.connect(self._this_month)
+        year_btn.clicked.connect(self._this_year)
+        all_btn.clicked.connect(self._all_time)
+        range_toolbar.addWidget(today_btn)
+        range_toolbar.addWidget(month_btn)
+        range_toolbar.addWidget(year_btn)
+        range_toolbar.addWidget(all_btn)
+        range_toolbar.addStretch(1)
+        range_toolbar.addWidget(QLabel("From"))
+        range_toolbar.addWidget(self.from_edit)
+        range_toolbar.addWidget(QLabel("To"))
+        range_toolbar.addWidget(self.to_edit)
+        self.content_layout.addLayout(range_toolbar)
 
         self.sessions_table = _make_table(
             ["Opened", "Closed", "Opening", "Expected", "Actual", "Difference", "Status"]
@@ -116,7 +162,8 @@ class CashRegisterPage(BasePage):
             self.close_btn.setVisible(False)
             self.adjust_btn.setVisible(False)
 
-        sessions = service.list_sessions()
+        start, end = self._range()
+        sessions = service.list_sessions(start=start, end=end)
         self.sessions_table.setRowCount(len(sessions))
         for row, session in enumerate(sessions):
             self.sessions_table.setItem(row, 0, _cell(format_date(session.opened_at)))
@@ -210,6 +257,68 @@ class CashRegisterPage(BasePage):
         except MobixError as exc:
             self.session.rollback()
             show_error(self, "Adjustment failed", str(exc))
+
+    def _range(self):
+        from datetime import datetime, time
+        start = self.from_edit.date().toPython()
+        end = self.to_edit.date().toPython()
+        return (
+            datetime.combine(start, time.min),
+            datetime.combine(end, time.max),
+        )
+
+    def _today(self) -> None:
+        today = QDate.currentDate()
+        self.from_edit.setDate(today)
+        self.to_edit.setDate(today)
+
+    def _this_month(self) -> None:
+        today = QDate.currentDate()
+        self.to_edit.setDate(today)
+        self.from_edit.setDate(QDate(today.year(), today.month(), 1))
+
+    def _this_year(self) -> None:
+        today = QDate.currentDate()
+        self.to_edit.setDate(today)
+        self.from_edit.setDate(QDate(today.year(), 1, 1))
+
+    def _all_time(self) -> None:
+        self.from_edit.setDate(QDate(1970, 1, 1))
+        self.to_edit.setDate(QDate(9999, 12, 31))
+
+    def _print(self) -> None:
+        import subprocess
+        import sys
+
+        try:
+            service = CashRegisterService(self.session, self.current_user)
+            start, end = self._range()
+            sessions = service.list_sessions(start=start, end=end)
+            columns = ["Opened", "Closed", "Opening", "Expected", "Actual", "Difference", "Status"]
+            rows = []
+            for session in sessions:
+                rows.append([
+                    format_date(session.opened_at),
+                    format_date(session.closed_at),
+                    format_money(session.opened_cash),
+                    format_money(session.expected_closing),
+                    format_money(session.actual_closing),
+                    format_money(session.difference),
+                    CashSessionStatus(session.status).value.title(),
+                ])
+            path = export_report_pdf("Cash Register", columns, rows, shop_name=report_shop_name(self.session))
+        except Exception as exc:
+            show_error(self, "Print failed", str(exc))
+            return
+        try:
+            if sys.platform == "win32":
+                subprocess.Popen(["explorer", str(path)])
+            elif sys.platform == "darwin":
+                subprocess.Popen(["open", str(path)])
+            else:
+                subprocess.Popen(["xdg-open", str(path)])
+        except OSError:
+            pass
 
     def on_show(self) -> None:
         self._reload()

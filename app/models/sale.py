@@ -29,6 +29,7 @@ class Sale(Base, TimestampMixin):
     tax: Mapped[float] = mapped_column(Numeric(14, 2), default=0, nullable=False)
     total: Mapped[float] = mapped_column(Numeric(14, 2), default=0, nullable=False)
     paid: Mapped[float] = mapped_column(Numeric(14, 2), default=0, nullable=False)
+    change: Mapped[float] = mapped_column(Numeric(14, 2), default=0, nullable=False)
     balance: Mapped[float] = mapped_column(Numeric(14, 2), default=0, nullable=False)
     notes: Mapped[str | None] = mapped_column(Text)
 

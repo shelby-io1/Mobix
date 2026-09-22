@@ -1,17 +1,22 @@
-"""Supplier service: CRUD, soft deactivation and outstanding balances."""
+"""Supplier service: CRUD, soft deactivation, outstanding balances and payables."""
 
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from datetime import datetime
 
 from sqlalchemy import func, select
 
+from ..core.constants import AUDIT_PAYMENT_RECEIVED
 from ..core.exceptions import DuplicateError, ValidationError
-from ..models.enums import PurchaseStatus
+from ..models.enums import PaymentMethod, PurchaseStatus
 from ..models.purchase import Purchase
+from ..models.purchase_item import PurchasePayment
 from ..models.supplier import Supplier
 from ..repositories.purchase_repository import SupplierRepository
+from .audit_service import AuditService
 from .base import ServiceBase
+from .cash_register_service import CashRegisterService
 
 
 @dataclass
@@ -78,6 +83,15 @@ class SupplierService(ServiceBase):
         self.require_permission("SUPPLIERS_VIEW")
         return self.repo.count()
 
+    def next_code(self) -> str:
+        """Return the next available auto-generated ``SUP-####`` code."""
+        counter = int(self.repo.count())
+        while True:
+            counter += 1
+            code = f"SUP-{counter:04d}"
+            if self.repo.get_by_code(code) is None:
+                return code
+
     def deactivate(self, supplier_id: int) -> Supplier:
         self.require_permission("SUPPLIERS_MANAGE")
         supplier = self.repo.get_or_404(supplier_id)
@@ -110,3 +124,108 @@ class SupplierService(ServiceBase):
             )
         )
         return float(amount or 0)
+
+    def total_outstanding(self) -> float:
+        """Sum of all outstanding supplier balances."""
+        result = self.session.scalar(
+            select(func.coalesce(func.sum(Purchase.balance), 0)).where(
+                Purchase.status != PurchaseStatus.VOIDED,
+                Purchase.balance > 0,
+            )
+        )
+        return round(float(result or 0), 2)
+
+    # ---- Payables ----
+    def record_payment(
+        self,
+        supplier_id: int,
+        amount: float,
+        method: PaymentMethod = PaymentMethod.CASH,
+        reference: str | None = None,
+        notes: str | None = None,
+        payment_date: datetime | None = None,
+    ) -> list[PurchasePayment]:
+        """Pay down supplier debt FIFO across their oldest open purchases."""
+        self.require_permission("SUPPLIERS_MANAGE")
+        supplier = self.repo.get_or_404(supplier_id)
+        if amount <= 0:
+            raise ValidationError("Payment amount must be positive.")
+        outstanding = self.outstanding(supplier_id).get(supplier_id, 0)
+        if amount > outstanding + 0.005:
+            raise ValidationError(
+                f"Payment ({amount:.2f}) exceeds outstanding balance "
+                f"({outstanding:.2f}) for {supplier.name}."
+            )
+
+        open_purchases = list(
+            self.session.scalars(
+                select(Purchase)
+                .where(
+                    Purchase.supplier_id == supplier_id,
+                    Purchase.status != PurchaseStatus.VOIDED,
+                    Purchase.balance > 0,
+                )
+                .order_by(Purchase.purchase_date.asc(), Purchase.id.asc())
+            ).all()
+        )
+        remaining = amount
+        created: list[PurchasePayment] = []
+        stamp = payment_date or datetime.now()
+        with self.session.begin_nested():
+            for purchase in open_purchases:
+                if remaining <= 0.005:
+                    break
+                alloc = min(float(purchase.balance), remaining)
+                purchase.balance = round(float(purchase.balance) - alloc, 2)
+                purchase.paid = round(float(purchase.paid) + alloc, 2)
+                remaining = round(remaining - alloc, 2)
+                payment = PurchasePayment(
+                    purchase_id=purchase.id,
+                    supplier_id=supplier.id,
+                    amount=alloc,
+                    method=method,
+                    payment_date=stamp,
+                    reference=reference,
+                    notes=notes,
+                    created_by=self.current_user.id if self.current_user else None,
+                )
+                self.session.add(payment)
+                created.append(payment)
+            AuditService(self.session, self.current_user).log(
+                AUDIT_PAYMENT_RECEIVED,
+                "Supplier",
+                supplier.id,
+                f"Payment of {amount:.2f} made to {supplier.name}",
+            )
+            if method == PaymentMethod.CASH:
+                CashRegisterService(
+                    self.session, self.current_user
+                ).record_supplier_payment(
+                    amount=amount,
+                    reference=reference,
+                    description=f"Payment to {supplier.name}",
+                )
+            self.session.flush()
+        return created
+
+    def recent_payments(
+        self,
+        supplier_id: int | None = None,
+        limit: int = 100,
+        start: datetime | None = None,
+        end: datetime | None = None,
+    ) -> list[PurchasePayment]:
+        """Recent supplier payments, newest first."""
+        self.require_permission("SUPPLIERS_VIEW")
+        stmt = (
+            select(PurchasePayment)
+            .order_by(PurchasePayment.payment_date.desc(), PurchasePayment.id.desc())
+            .limit(limit)
+        )
+        if supplier_id is not None:
+            stmt = stmt.where(PurchasePayment.supplier_id == supplier_id)
+        if start is not None:
+            stmt = stmt.where(PurchasePayment.payment_date >= start)
+        if end is not None:
+            stmt = stmt.where(PurchasePayment.payment_date <= end)
+        return list(self.session.scalars(stmt).all())

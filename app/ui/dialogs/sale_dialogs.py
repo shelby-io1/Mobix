@@ -47,12 +47,15 @@ class PaymentPlanDialog(BaseDialog):
         self.table = QTableWidget(0, 3)
         self.table.setHorizontalHeaderLabels(["Method", "Amount", ""])
         self.table.verticalHeader().setVisible(False)
+        self.table.verticalHeader().setDefaultSectionSize(48)
+        self.table.verticalHeader().setMinimumSectionSize(48)
         self.table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
         self.table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
         self.content_layout.addWidget(self.table)
 
         buttons = QHBoxLayout()
         add_btn = QPushButton("Add payment")
+        add_btn.setMinimumHeight(42)
         add_btn.clicked.connect(self._add_payment)
         buttons.addWidget(add_btn)
         buttons.addStretch(1)
@@ -61,12 +64,23 @@ class PaymentPlanDialog(BaseDialog):
         self.remaining_label = QLabel()
         self.content_layout.addWidget(self.remaining_label)
 
+        self.change_label = QLabel()
+        self.change_label.setProperty("class", "change")
+        self.change_label.setStyleSheet(
+            "font-size: 15px; font-weight: bold; color: #16a34a;"
+        )
+        self.change_label.hide()
+        self.content_layout.addWidget(self.change_label)
+
+        self.change = 0.0
         self._add_payment()
 
     def _add_payment(self) -> None:
         row = self.table.rowCount()
         self.table.insertRow(row)
+        self.table.setRowHeight(row, 48)
         method_combo = QComboBox()
+        method_combo.setMinimumHeight(42)
         for method in PaymentMethod:
             if method in (PaymentMethod.CREDIT, PaymentMethod.STORE_CREDIT):
                 continue
@@ -75,8 +89,11 @@ class PaymentPlanDialog(BaseDialog):
         amount_spin = QDoubleSpinBox()
         amount_spin.setRange(0, 1_000_000_000)
         amount_spin.setDecimals(2)
+        amount_spin.setMinimumHeight(42)
+        amount_spin.valueChanged.connect(lambda _: self._update_remaining())
         self.table.setCellWidget(row, 1, amount_spin)
         remove_btn = QPushButton("Remove")
+        remove_btn.setMinimumHeight(42)
         remove_btn.clicked.connect(lambda _, r=row: self._remove_payment(r))
         self.table.setCellWidget(row, 2, remove_btn)
         self._update_remaining()
@@ -98,10 +115,17 @@ class PaymentPlanDialog(BaseDialog):
     def _update_remaining(self) -> None:
         paid = self._payment_total()
         remaining = max(self.sale_total - paid, 0)
-        self.remaining_label.setText(
+        self.change = round(max(paid - self.sale_total, 0), 2)
+        text = (
             f"Paid: <b>{format_money(paid)}</b> &nbsp; Remaining: "
             f"<b>{format_money(remaining)}</b>"
         )
+        self.remaining_label.setText(text)
+        if self.change > 0:
+            self.change_label.setText(f"Change to return to customer: {format_money(self.change)}")
+            self.change_label.show()
+        else:
+            self.change_label.hide()
         self.ok_button.setEnabled(paid > 0)
 
     def ok(self) -> bool:
@@ -119,6 +143,24 @@ class PaymentPlanDialog(BaseDialog):
         if not self.payments:
             show_info(self, "No payment", "Enter at least one payment amount.")
             return False
+        paid_total = round(sum(p.amount for p in self.payments), 2)
+        if paid_total > self.sale_total + 0.005:
+            excess = round(paid_total - self.sale_total, 2)
+            self.change = excess
+            last = self.payments[-1]
+            self.payments[-1] = SalePaymentData(
+                amount=round(last.amount - excess, 2),
+                method=last.method,
+                reference=last.reference,
+                notes=last.notes,
+            )
+        else:
+            self.change = round(max(paid_total - self.sale_total, 0), 2)
+        self.payments = [p for p in self.payments if p.amount > 0]
+        if not self.payments:
+            show_info(self, "No payment", "The payment amount was fully absorbed by change.")
+            return False
+        return True
         return True
 
 
@@ -267,6 +309,17 @@ class SaleViewDialog(BaseDialog):
             f"Paid: {format_money(sale.paid)} &nbsp; "
             f"Balance: <b>{format_money(sale.balance)}</b>"
         )
+        if sale.change and sale.change > 0:
+            totals.setText(
+                f"Subtotal: <b>{format_money(sale.subtotal)}</b> &nbsp; "
+                f"Discount: {format_money(sale.discount)} &nbsp; "
+                f"Tax: {format_money(sale.tax)} &nbsp; "
+                f"Total: <b>{format_money(sale.total)}</b> &nbsp; "
+                f"Cash received: {format_money(sale.paid + sale.change)} &nbsp; "
+                f"Change: {format_money(sale.change)} &nbsp; "
+                f"Paid: <b>{format_money(sale.paid)}</b> &nbsp; "
+                f"Balance: <b>{format_money(sale.balance)}</b>"
+            )
         self.detail_layout.addWidget(totals)
 
         payments = _make_table(["Date", "Method", "Amount", "Reference", "Notes"])
@@ -300,7 +353,6 @@ class SaleViewDialog(BaseDialog):
             show_error(self, "Invoice failed", str(exc))
             return
         self._open_pdf(path)
-        show_info(self, "Invoice generated", f"Invoice saved to:\n{path}")
 
     def _open_pdf(self, path: Path) -> None:
         try:

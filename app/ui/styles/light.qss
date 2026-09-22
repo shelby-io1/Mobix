@@ -154,6 +154,12 @@ QWidget {
     font-weight: 600;
 }
 
+#purchaseTotal {
+    color: #101828;
+    font-size: 18px;
+    font-weight: 700;
+}
+
 /* ---------- Buttons ---------- */
 QPushButton {
     background-color: #FFFFFF;
@@ -213,6 +219,10 @@ QPushButton[class="ghost"]:hover {
     color: #1A202C;
 }
 
+QPushButton[compact="true"] {
+    padding: 6px 10px;
+}
+
 /* ---------- Inputs ---------- */
 QLineEdit, QComboBox, QDateEdit, QDateTimeEdit, QSpinBox, QDoubleSpinBox, QPlainTextEdit, QTextEdit {
     background-color: #FFFFFF;
@@ -224,6 +234,14 @@ QLineEdit, QComboBox, QDateEdit, QDateTimeEdit, QSpinBox, QDoubleSpinBox, QPlain
 
 QLineEdit:focus, QComboBox:focus, QDateEdit:focus, QSpinBox:focus, QPlainTextEdit:focus, QTextEdit:focus {
     border: 1px solid #3B6FF5;
+}
+
+QSpinBox, QDoubleSpinBox {
+    padding-right: 26px;
+}
+
+QDateEdit[compact="true"] {
+    padding: 5px 8px;
 }
 
 QComboBox::drop-down {
@@ -344,6 +362,42 @@ QScrollBar::handle:horizontal {
 #emptyMessage {
     color: #667085;
     font-size: 12px;
+}
+
+/* ---------- Login & Splash ---------- */
+#loginBrand {
+    color: #101828;
+    font-size: 34px;
+    font-weight: 700;
+}
+
+#loginBrandSubtitle {
+    color: #667085;
+    font-size: 12px;
+    font-weight: 600;
+    letter-spacing: 2px;
+}
+
+#loginError {
+    color: #D84343;
+    font-size: 12px;
+    font-weight: 500;
+}
+
+#splashOverlay {
+    background-color: #F2F4F8;
+}
+
+#splashBrand {
+    color: #101828;
+    font-size: 56px;
+    font-weight: 700;
+}
+
+#splashSubtitle {
+    color: #667085;
+    font-size: 15px;
+    letter-spacing: 2px;
 }
 
 /* ---------- Dialogs ---------- */

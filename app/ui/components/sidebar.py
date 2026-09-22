@@ -41,6 +41,7 @@ NAV_STRUCTURE: list[tuple[str, list[tuple[str, str]]]] = [
             ("purchases_new", "New Purchase"),
             ("purchases_history", "Purchase History"),
             ("suppliers", "Suppliers"),
+            ("payables", "Payables"),
         ],
     ),
     (
@@ -64,9 +65,9 @@ NAV_STRUCTURE: list[tuple[str, list[tuple[str, str]]]] = [
             ("cash_register", "Cash Register"),
         ],
     ),
-    ("REPORTS", [("reports", "Reports")]),
+    ("REPORTS", [("reports", "Reports"), ("insights", "Intelligence")]),
     ("EMPLOYEES", [("employees", "Employees")]),
-    ("SYSTEM", [("data", "Backup & Data"), ("settings", "Settings")]),
+    ("SYSTEM", [("data", "Backup / Data"), ("settings", "Settings")]),
 ]
 
 NAV_LABELS = {key: label for _, items in NAV_STRUCTURE for key, label in items}

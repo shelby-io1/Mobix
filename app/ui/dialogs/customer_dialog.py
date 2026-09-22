@@ -37,6 +37,7 @@ class CustomerDialog(BaseDialog):
         form = QFormLayout()
         form.setSpacing(10)
         self.code_edit = QLineEdit()
+        self.code_edit.setReadOnly(True)
         self.name_edit = QLineEdit()
         self.phone_edit = QLineEdit()
         self.email_edit = QLineEdit()
@@ -49,7 +50,7 @@ class CustomerDialog(BaseDialog):
         self.active_check = QCheckBox("Active")
         self.active_check.setChecked(True)
 
-        form.addRow("Code *", self.code_edit)
+        form.addRow("Code (auto)", self.code_edit)
         form.addRow("Name *", self.name_edit)
         form.addRow("Phone", self.phone_edit)
         form.addRow("Email", self.email_edit)
@@ -61,6 +62,9 @@ class CustomerDialog(BaseDialog):
 
         if customer_id is not None:
             self._load(customer_id)
+        else:
+            service = CustomerService(self.session, self.current_user)
+            self.code_edit.setText(service.next_code())
 
     def _load(self, customer_id: int) -> None:
         customer = CustomerService(self.session, self.current_user).get(customer_id)
@@ -97,6 +101,7 @@ class CustomerDialog(BaseDialog):
         except MobixError as exc:
             show_error(self, "Customer save failed", str(exc))
             return False
+        self.session.commit()
         return True
 
     def closeEvent(self, event):  # noqa: N802

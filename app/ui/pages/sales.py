@@ -2,11 +2,15 @@
 
 from __future__ import annotations
 
-from PySide6.QtCore import Qt
+from datetime import datetime, time
+
+from PySide6.QtCore import QDate, Qt
 from PySide6.QtWidgets import (
     QComboBox,
+    QDateEdit,
     QHBoxLayout,
     QHeaderView,
+    QLabel,
     QLineEdit,
     QPushButton,
     QTableWidget,
@@ -18,6 +22,7 @@ from ...models.enums import SaleStatus
 from ...services.customer_service import CustomerService
 from ...services.sale_service import SaleService
 from ...utils.formatters import format_money
+from ...utils.report_exporter import export_report_pdf, report_shop_name
 from ..dialogs.sale_dialogs import SaleViewDialog
 from .base import BasePage
 
@@ -30,8 +35,7 @@ def _make_table(columns: list[str]) -> QTableWidget:
     table.setSelectionMode(QTableWidget.SelectionMode.SingleSelection)
     table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
     table.verticalHeader().setVisible(False)
-    table.horizontalHeader().setStretchLastSection(True)
-    table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
+    table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
     return table
 
 
@@ -53,6 +57,8 @@ class SalesHistoryPage(BasePage):
         self.status_combo.addItem("All statuses", None)
         for status in SaleStatus:
             self.status_combo.addItem(status.value.replace("_", " ").title(), status)
+        self.print_btn = QPushButton("Print")
+        self.print_btn.setEnabled(not self._print_disabled)
         self.view_btn = QPushButton("View / Invoice")
         self.view_btn.setProperty("class", "primary")
 
@@ -60,12 +66,56 @@ class SalesHistoryPage(BasePage):
         self.customer_combo.currentIndexChanged.connect(lambda _: self._reload())
         self.status_combo.currentIndexChanged.connect(lambda _: self._reload())
         self.view_btn.clicked.connect(self._view)
+        self.print_btn.clicked.connect(self._print)
 
         toolbar.addWidget(self.search_edit, 1)
         toolbar.addWidget(self.customer_combo)
         toolbar.addWidget(self.status_combo)
+        toolbar.addWidget(self.print_btn)
         toolbar.addWidget(self.view_btn)
         self.content_layout.addLayout(toolbar)
+
+        range_toolbar = QHBoxLayout()
+        range_toolbar.setSpacing(6)
+        self.from_edit = QDateEdit()
+        self.from_edit.setCalendarPopup(True)
+        self.to_edit = QDateEdit()
+        self.to_edit.setCalendarPopup(True)
+        today = QDate.currentDate()
+        self.to_edit.setDate(today)
+        self.from_edit.setDate(QDate(today.year(), today.month(), 1))
+        self.from_edit.dateChanged.connect(lambda _: self._reload())
+        self.to_edit.dateChanged.connect(lambda _: self._reload())
+        today_btn = QPushButton("Today")
+        month_btn = QPushButton("This month")
+        year_btn = QPushButton("This year")
+        all_btn = QPushButton("All time")
+        for btn, min_width in (
+            (today_btn, 80),
+            (month_btn, 108),
+            (year_btn, 92),
+            (all_btn, 80),
+        ):
+            btn.setProperty("compact", "true")
+            btn.setMinimumWidth(min_width)
+        self.from_edit.setProperty("compact", "true")
+        self.to_edit.setProperty("compact", "true")
+        self.from_edit.setMinimumWidth(104)
+        self.to_edit.setMinimumWidth(104)
+        today_btn.clicked.connect(self._today)
+        month_btn.clicked.connect(self._this_month)
+        year_btn.clicked.connect(self._this_year)
+        all_btn.clicked.connect(self._all_time)
+        range_toolbar.addWidget(today_btn)
+        range_toolbar.addWidget(month_btn)
+        range_toolbar.addWidget(year_btn)
+        range_toolbar.addWidget(all_btn)
+        range_toolbar.addStretch(1)
+        range_toolbar.addWidget(QLabel("From"))
+        range_toolbar.addWidget(self.from_edit)
+        range_toolbar.addWidget(QLabel("To"))
+        range_toolbar.addWidget(self.to_edit)
+        self.content_layout.addLayout(range_toolbar)
 
         self.table = _make_table(
             ["#", "Date", "Customer", "Items", "Total", "Paid", "Balance", "Status"]
@@ -85,10 +135,13 @@ class SalesHistoryPage(BasePage):
         self.customer_combo.blockSignals(False)
 
     def _reload(self) -> None:
+        start, end = self._range()
         sales = SaleService(self.session, self.current_user).list_sales(
             search=self.search_edit.text(),
             customer_id=self.customer_combo.currentData(),
             status=self.status_combo.currentData(),
+            start=start,
+            end=end,
         )
         self.table.setRowCount(len(sales))
         for row, sale in enumerate(sales):
@@ -119,6 +172,79 @@ class SalesHistoryPage(BasePage):
         dialog.exec()
         self.session.expire_all()
         self._reload()
+
+    def _print(self) -> None:
+        import subprocess
+        import sys
+
+        try:
+            start, end = self._range()
+            sales = SaleService(self.session, self.current_user).list_sales(
+                search=self.search_edit.text(),
+                customer_id=self.customer_combo.currentData(),
+                status=self.status_combo.currentData(),
+                start=start,
+                end=end,
+            )
+            columns = ["#", "Date", "Customer", "Items", "Total", "Paid", "Balance", "Status"]
+            rows = []
+            for sale in sales:
+                rows.append([
+                    sale.invoice_number,
+                    sale.sale_date.strftime("%d %b %Y %H:%M"),
+                    sale.customer.name if sale.customer else "-",
+                    str(len(sale.items)),
+                    format_money(sale.total),
+                    format_money(sale.paid),
+                    format_money(sale.balance),
+                    SaleStatus(sale.status).value.replace("_", " ").title(),
+                ])
+            path = export_report_pdf(
+                "Sales History",
+                columns,
+                rows,
+                shop_name=report_shop_name(self.session),
+            )
+        except Exception as exc:
+            from ..dialogs.base import show_error
+            show_error(self, "Print failed", str(exc))
+            return
+        try:
+            if sys.platform == "win32":
+                subprocess.Popen(["explorer", str(path)])
+            elif sys.platform == "darwin":
+                subprocess.Popen(["open", str(path)])
+            else:
+                subprocess.Popen(["xdg-open", str(path)])
+        except OSError:
+            pass
+
+    def _range(self) -> tuple[datetime | None, datetime | None]:
+        start = self.from_edit.date().toPython()
+        end = self.to_edit.date().toPython()
+        return (
+            datetime.combine(start, time.min),
+            datetime.combine(end, time.max),
+        )
+
+    def _today(self) -> None:
+        today = QDate.currentDate()
+        self.from_edit.setDate(today)
+        self.to_edit.setDate(today)
+
+    def _this_month(self) -> None:
+        today = QDate.currentDate()
+        self.to_edit.setDate(today)
+        self.from_edit.setDate(QDate(today.year(), today.month(), 1))
+
+    def _this_year(self) -> None:
+        today = QDate.currentDate()
+        self.to_edit.setDate(today)
+        self.from_edit.setDate(QDate(today.year(), 1, 1))
+
+    def _all_time(self) -> None:
+        self.from_edit.setDate(QDate(1970, 1, 1))
+        self.to_edit.setDate(QDate(9999, 12, 31))
 
     def on_show(self) -> None:
         self._reload_customers()

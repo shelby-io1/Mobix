@@ -22,6 +22,7 @@ from ...core.exceptions import MobixError
 from ...models.enums import WarrantyStatus
 from ...services.warranty_service import WarrantyService
 from ...utils.formatters import format_date
+from ..components.date_filter import DateFilterBar
 from ..dialogs.base import show_error
 from ..dialogs.warranty_dialogs import WarrantyDialog, WarrantyViewDialog
 from .base import BasePage
@@ -35,8 +36,7 @@ def _make_table(columns: list[str]) -> QTableWidget:
     table.setSelectionMode(QTableWidget.SelectionMode.SingleSelection)
     table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
     table.verticalHeader().setVisible(False)
-    table.horizontalHeader().setStretchLastSection(True)
-    table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
+    table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
     return table
 
 
@@ -80,6 +80,10 @@ class WarrantiesPage(BasePage):
         toolbar.addWidget(self.view_btn)
         self.content_layout.addLayout(toolbar)
 
+        self.date_filter = DateFilterBar()
+        self.date_filter.filter_changed.connect(self._reload)
+        self.content_layout.addWidget(self.date_filter)
+
         self.table = _make_table(
             ["Product", "IMEI", "Customer", "Sale", "Start", "End", "Status", "Days left"]
         )
@@ -106,6 +110,12 @@ class WarrantiesPage(BasePage):
             status=status,
             expiring_within_days=30 if self.expiring_check.isChecked() else None,
         )
+        if self.date_filter.start:
+            start_date = self.date_filter.start.date()
+            warranties = [w for w in warranties if w.warranty_start and w.warranty_start >= start_date]
+        if self.date_filter.end:
+            end_date = self.date_filter.end.date()
+            warranties = [w for w in warranties if w.warranty_start and w.warranty_start < end_date]
         self.session.commit()
         today = date.today()
         self.table.setRowCount(len(warranties))

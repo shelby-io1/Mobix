@@ -93,3 +93,42 @@ def _repair_profit_columns(conn) -> None:
                 "NOT NULL DEFAULT 0"
             )
         )
+
+
+@register(4)
+def _sale_change_column(conn) -> None:
+    """Add the change-given column to sales (checkout change / receipt).
+
+    Idempotent: fresh databases get the column from ``create_all``.
+    """
+    columns = [
+        row[1]
+        for row in conn.execute(text("PRAGMA table_info(sales)")).fetchall()
+    ]
+    if "change" not in columns:
+        conn.execute(
+            text(
+                "ALTER TABLE sales ADD COLUMN change NUMERIC(14, 2) "
+                "NOT NULL DEFAULT 0"
+            )
+        )
+
+
+@register(5)
+def _return_warranty_deduction(conn) -> None:
+    """Add warranty_deduction column to returns.
+
+    Tracks the amount deducted when a product is returned after warranty expiry.
+    Idempotent: fresh databases get the column from ``create_all``.
+    """
+    columns = [
+        row[1]
+        for row in conn.execute(text("PRAGMA table_info(returns)")).fetchall()
+    ]
+    if "warranty_deduction" not in columns:
+        conn.execute(
+            text(
+                "ALTER TABLE returns ADD COLUMN warranty_deduction NUMERIC(14, 2) "
+                "NOT NULL DEFAULT 0"
+            )
+        )

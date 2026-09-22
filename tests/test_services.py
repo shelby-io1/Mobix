@@ -56,6 +56,17 @@ def test_missing_sku_rejected(session):
         service.create(make_product(sku="  "))
 
 
+def test_next_sku_generates_unique(session):
+    service = ProductService(session)
+    first = service.next_sku()
+    assert first.startswith("SKU-")
+    service.create(make_product(sku=first))
+    second = service.next_sku()
+    assert second.startswith("SKU-") and second != first
+    service.create(make_product(sku=second))
+    assert service.count() == 2
+
+
 def test_missing_product_not_found(session):
     service = ProductService(session)
     with pytest.raises(NotFoundError):

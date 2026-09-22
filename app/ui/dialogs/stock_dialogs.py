@@ -49,10 +49,12 @@ class AdjustStockDialog(BaseDialog):
         self.qty_spin = QSpinBox()
         self.qty_spin.setRange(0, 1_000_000)
         self.qty_spin.setValue(self.inventory.inv_repo.quantity(product.id))
+        self.qty_spin.setMinimumHeight(40)
         form.addRow("New quantity:", self.qty_spin)
 
         self.reason_edit = QLineEdit()
         self.reason_edit.setPlaceholderText("e.g. Opening stock, physical count...")
+        self.reason_edit.setMinimumHeight(40)
         form.addRow("Reason:", self.reason_edit)
         self.content_layout.addLayout(form)
 
@@ -77,7 +79,9 @@ class AdjustStockDialog(BaseDialog):
                 new_quantity,
                 reason=self.reason_edit.text(),
             )
+            self.inventory.commit()
         except MobixError as exc:
+            self.inventory.rollback()
             QMessageBox.warning(self, "Adjustment failed", str(exc))
             return False
         return True
@@ -107,6 +111,10 @@ class RegisterUnitsDialog(BaseDialog):
         self.table.setHorizontalHeaderLabels(self.COLUMNS)
         self.table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
         self.table.verticalHeader().setVisible(False)
+        self.table.verticalHeader().setDefaultSectionSize(44)
+        self.table.verticalHeader().setMinimumSectionSize(44)
+        self.table.setRowHeight(0, 44)
+        self.table.setMinimumHeight(140)
         self.content_layout.addWidget(self.table)
 
         buttons = QHBoxLayout()
@@ -126,6 +134,7 @@ class RegisterUnitsDialog(BaseDialog):
 
     def _add_row(self) -> None:
         self.table.insertRow(self.table.rowCount())
+        self.table.setRowHeight(self.table.rowCount() - 1, 44)
 
     def _remove_row(self) -> None:
         row = self.table.currentRow()
@@ -162,6 +171,7 @@ class RegisterUnitsDialog(BaseDialog):
             return False
         try:
             self.units_service.register_units(self.product, units)
+            self.units_service.commit()
         except MobixError as exc:
             QMessageBox.warning(self, "Registration failed", str(exc))
             return False
@@ -220,6 +230,7 @@ class UnitStatusDialog(BaseDialog):
                 self.target_status,
                 reason=self.reason_edit.text(),
             )
+            self.units_service.commit()
         except MobixError as exc:
             QMessageBox.warning(self, "Update failed", str(exc))
             return False

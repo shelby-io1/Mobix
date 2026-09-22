@@ -34,6 +34,7 @@ class BasePage(QWidget):
         title_label.setObjectName("pageTitle")
         subtitle_label = QLabel(subtitle)
         subtitle_label.setObjectName("pageSubtitle")
+        subtitle_label.setWordWrap(True)
         header_layout.addWidget(title_label)
         if subtitle:
             header_layout.addWidget(subtitle_label)
@@ -55,3 +56,11 @@ class BasePage(QWidget):
 
     def on_show(self) -> None:
         """Hook called whenever the page becomes visible in the stack."""
+
+    @property
+    def _print_disabled(self) -> bool:
+        """True when the current user's role should not have print access."""
+        if self.current_user is None:
+            return False
+        role_name = (self.current_user.role.name if self.current_user.role else "") or ""
+        return role_name in ("Cashier", "Technician")

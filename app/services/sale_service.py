@@ -66,6 +66,7 @@ class SaleData:
     discount: float = 0.0
     sale_date: datetime | None = None
     notes: str | None = None
+    change: float = 0.0
 
 
 class SaleService(ServiceBase):
@@ -149,7 +150,7 @@ class SaleService(ServiceBase):
         for item in data.items:
             product = self.session.get(Product, item.product_id)
             price = item.selling_price if item.selling_price is not None else float(product.selling_price or 0)
-            lines.append((item.quantity * price, item.discount))
+            lines.append((item.quantity * price - item.discount, item.discount))
         subtotal = round(sum(total for total, _discount in lines), 2)
         taxable = subtotal - data.discount
         tax = (
@@ -191,6 +192,7 @@ class SaleService(ServiceBase):
             tax=tax,
             total=total,
             paid=paid,
+            change=round(float(data.change or 0), 2),
             balance=balance,
             notes=data.notes,
         )

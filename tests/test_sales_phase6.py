@@ -117,6 +117,24 @@ def test_cash_sale_deducts_stock_and_logs_movement(session):
     assert movement.reference == sale.invoice_number
 
 
+# ---- Cash sale with change (overpayment returned to customer) ----
+def test_cash_sale_records_change(session):
+    product = create_product(session)
+    stock_up(session, product.id, 5)
+    service = SaleService(session)
+
+    sale = service.create_sale(
+        SaleData(
+            items=[CartItemData(product_id=product.id, quantity=2)],
+            payments=[SalePaymentData(amount=30000)],
+            change=10,
+        )
+    )
+    assert sale.paid == 30000
+    assert round(float(sale.change), 2) == 10
+    assert sale.balance == 0
+
+
 def test_invoice_numbers_are_unique_and_incrementing(session):
     product = create_product(session)
     stock_up(session, product.id, 5)

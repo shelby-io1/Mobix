@@ -31,6 +31,7 @@ class SupplierDialog(BaseDialog):
         form = QFormLayout()
         form.setSpacing(10)
         self.code_edit = QLineEdit()
+        self.code_edit.setReadOnly(True)
         self.name_edit = QLineEdit()
         self.phone_edit = QLineEdit()
         self.email_edit = QLineEdit()
@@ -42,7 +43,7 @@ class SupplierDialog(BaseDialog):
         self.active_check = QCheckBox("Active")
         self.active_check.setChecked(True)
 
-        form.addRow("Code *", self.code_edit)
+        form.addRow("Code (auto)", self.code_edit)
         form.addRow("Name *", self.name_edit)
         form.addRow("Phone", self.phone_edit)
         form.addRow("Email", self.email_edit)
@@ -54,6 +55,9 @@ class SupplierDialog(BaseDialog):
 
         if supplier_id is not None:
             self._load(supplier_id)
+        else:
+            service = SupplierService(self.session, self.current_user)
+            self.code_edit.setText(service.next_code())
 
     def _load(self, supplier_id: int) -> None:
         supplier = SupplierService(self.session, self.current_user).get(supplier_id)
@@ -85,11 +89,14 @@ class SupplierDialog(BaseDialog):
                 self.supplier_id = supplier.id
             else:
                 supplier = service.update(self.supplier_id, self._data())
-                if not self.active_check.isChecked():
+                if self.active_check.isChecked() and not supplier.active:
+                    service.activate(supplier.id)
+                elif not self.active_check.isChecked() and supplier.active:
                     service.deactivate(supplier.id)
         except MobixError as exc:
             show_error(self, "Supplier save failed", str(exc))
             return False
+        self.session.commit()
         return True
 
     def closeEvent(self, event):  # noqa: N802

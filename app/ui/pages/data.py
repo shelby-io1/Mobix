@@ -24,7 +24,7 @@ from PySide6.QtWidgets import (
 )
 
 from ...core.config import get_paths
-from ...core.database import create_session
+from ...core.database import create_session, clear_business_data
 from ...core.exceptions import MobixError
 from ...services.backup_service import BackupService
 from ...services.import_export_service import ImportExportService
@@ -40,8 +40,7 @@ def _make_table(columns: list[str]) -> QTableWidget:
     table.setSelectionMode(QTableWidget.SelectionMode.SingleSelection)
     table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
     table.verticalHeader().setVisible(False)
-    table.horizontalHeader().setStretchLastSection(True)
-    table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
+    table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
     return table
 
 
@@ -54,7 +53,7 @@ def _cell(text: str) -> QTableWidgetItem:
 class DataManagementPage(BasePage):
     def __init__(self, parent=None, current_user=None):
         super().__init__(
-            "Backup & Data",
+            "Backup / Data",
             "Create and restore backups, schedule automatic backups, and "
             "import/export catalog data.",
             parent=parent,
@@ -68,6 +67,7 @@ class DataManagementPage(BasePage):
         self.content_layout.addWidget(self.tabs)
         self.tabs.addTab(self._build_backup_tab(), "Backup & Restore")
         self.tabs.addTab(self._build_transfer_tab(), "Import / Export")
+        self.tabs.addTab(self._build_danger_tab(), "Danger Zone")
 
         self._load_settings()
         self._reload_backups()
@@ -76,7 +76,7 @@ class DataManagementPage(BasePage):
     def _build_backup_tab(self) -> QWidget:
         tab = QWidget()
         layout = QVBoxLayout(tab)
-        layout.setContentsMargins(0, 8, 0, 0)
+        layout.setContentsMargins(16, 16, 16, 16)
         layout.setSpacing(12)
 
         toolbar = QHBoxLayout()
@@ -157,7 +157,7 @@ class DataManagementPage(BasePage):
     def _build_transfer_tab(self) -> QWidget:
         tab = QWidget()
         layout = QVBoxLayout(tab)
-        layout.setContentsMargins(0, 8, 0, 0)
+        layout.setContentsMargins(16, 16, 16, 16)
         layout.setSpacing(12)
 
         export_box = QWidget()
@@ -220,6 +220,101 @@ class DataManagementPage(BasePage):
         layout.addWidget(self.transfer_status)
         layout.addStretch(1)
         return tab
+
+    # ---- Danger zone tab ---------------------------------------------------
+    def _build_danger_tab(self) -> QWidget:
+        tab = QWidget()
+        layout = QVBoxLayout(tab)
+        layout.setContentsMargins(16, 16, 16, 16)
+        layout.setSpacing(12)
+
+        warning = QLabel(
+            "These actions are irreversible. A backup is strongly "
+            "recommended before proceeding."
+        )
+        warning.setObjectName("statCaption")
+        warning.setWordWrap(True)
+        layout.addWidget(warning)
+
+        danger_box = QWidget()
+        danger_box.setObjectName("statCard")
+        danger_layout = QVBoxLayout(danger_box)
+        danger_layout.setContentsMargins(18, 14, 18, 14)
+
+        clear_title = QLabel("Clear all business data")
+        clear_title.setObjectName("statTitle")
+        danger_layout.addWidget(clear_title)
+
+        clear_desc = QLabel(
+            "Deletes all products, customers, suppliers, sales, purchases, "
+            "repairs, expenses, inventory records, and other transactional "
+            "data.\n\nYour user accounts, roles, permissions and settings are "
+            "preserved."
+        )
+        clear_desc.setObjectName("statCaption")
+        clear_desc.setWordWrap(True)
+        danger_layout.addWidget(clear_desc)
+
+        clear_row = QHBoxLayout()
+        self.clear_password_edit = QLineEdit()
+        self.clear_password_edit.setPlaceholderText("Enter your password to confirm")
+        self.clear_password_edit.setEchoMode(QLineEdit.EchoMode.Password)
+        self.clear_password_edit.setMinimumHeight(42)
+        self.clear_btn = QPushButton("Clear database")
+        self.clear_btn.setProperty("class", "danger")
+        self.clear_btn.setMinimumHeight(42)
+        self.clear_btn.setEnabled(False)
+        self.clear_password_edit.textChanged.connect(self._on_clear_text_changed)
+        self.clear_btn.clicked.connect(self._clear_database)
+        clear_row.addWidget(self.clear_password_edit, 1)
+        clear_row.addWidget(self.clear_btn)
+        danger_layout.addLayout(clear_row)
+
+        self.clear_status = QLabel()
+        self.clear_status.setObjectName("cardTitle")
+        danger_layout.addWidget(self.clear_status)
+
+        layout.addWidget(danger_box)
+        layout.addStretch(1)
+
+        if not self.can_backup:
+            self.clear_btn.setEnabled(False)
+            self.clear_password_edit.setEnabled(False)
+
+        return tab
+
+    def _on_clear_text_changed(self, text: str) -> None:
+        self.clear_btn.setEnabled(len(text.strip()) > 0)
+
+    def _clear_database(self) -> None:
+        password = self.clear_password_edit.text().strip()
+        if not password:
+            return
+        try:
+            from ...services.auth_service import AuthService
+            AuthService(self.session).authenticate(
+                self.current_user.username, password
+            )
+        except Exception:
+            show_error(self, "Wrong password", "The password you entered is incorrect.")
+            return
+        if not confirm(
+            self,
+            "Clear all business data",
+            "This will permanently delete ALL business data "
+            "(products, sales, purchases, customers, etc.).\n\n"
+            "User accounts and settings will be kept.\n\n"
+            "This action cannot be undone.",
+            destructive=True,
+        ):
+            return
+        try:
+            clear_business_data()
+            self.clear_status.setText("Business data cleared successfully.")
+            self.clear_password_edit.clear()
+            self._notify("Database cleared")
+        except Exception as exc:
+            show_error(self, "Clear failed", str(exc))
 
     # ---- Backup actions ---------------------------------------------------
     def _selected_backup(self) -> Path | None:

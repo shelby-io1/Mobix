@@ -95,6 +95,45 @@ def test_deactivate_excludes_from_active_list(session):
     assert len(service.list()) == 1
 
 
+# ---- POS walk-in ----
+def test_get_or_create_by_name_creates_unique_code(session):
+    service = CustomerService(session)
+    customer = service.get_or_create_by_name("Walk-in Ahmed")
+    assert customer.name == "Walk-in Ahmed"
+    assert customer.customer_code.startswith("CUS-")
+    assert any(c.id == customer.id for c in service.search("Walk-in Ahmed"))
+
+
+def test_next_code_generates_unique_customer_code(session):
+    service = CustomerService(session)
+    code = service.next_code()
+    assert code.startswith("CUS-")
+    service.create(make_customer(customer_code=code))
+    assert service.next_code() != code
+
+
+def test_get_or_create_by_name_reuses_existing_customer(session):
+    service = CustomerService(session)
+    first = service.get_or_create_by_name("Walk-in Bilal")
+    second = service.get_or_create_by_name("walk-in bilal")
+    assert first.id == second.id
+    assert service.count() == 1
+
+
+def test_get_or_create_by_name_blank_rejected(session):
+    service = CustomerService(session)
+    with pytest.raises(ValidationError):
+        service.get_or_create_by_name("   ")
+
+
+def test_get_or_create_by_name_codes_never_collide(session):
+    service = CustomerService(session)
+    service.create(make_customer(code="CUS-0001"))
+    walkin = service.get_or_create_by_name("Walk-in Codes")
+    assert walkin.customer_code != "CUS-0001"
+    assert service.repo.get_by_code(walkin.customer_code) is walkin
+
+
 # ---- Credit balances ----
 def test_outstanding_accumulates_across_credit_sales(session):
     product = create_product(session)
