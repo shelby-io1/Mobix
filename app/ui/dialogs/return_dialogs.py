@@ -346,16 +346,44 @@ class ReturnDialog(BaseDialog):
             return widget
         return widget.findChild(QSpinBox) if widget is not None else None
 
-    def _return_value(self) -> float:
-        total = 0.0
+    def _selected_items(self) -> list[ReturnItemData]:
+        items: list[ReturnItemData] = []
         for row in range(self.items_table.rowCount()):
             spin = self._return_qty_spin(row)
             item = self.items_table.item(row, 0)
             if spin is None or item is None:
                 continue
-            unit_value = item.data(Qt.ItemDataRole.UserRole + 2) or 0
-            total += spin.value() * float(unit_value)
-        return round(total, 2)
+            quantity = spin.value()
+            if quantity <= 0:
+                continue
+            items.append(
+                ReturnItemData(
+                    sale_item_id=item.data(Qt.ItemDataRole.UserRole),
+                    quantity=quantity,
+                    product_unit_id=item.data(Qt.ItemDataRole.UserRole + 1),
+                )
+            )
+        return items
+
+    def _preview_summary(self) -> dict[str, float]:
+        sale_id = self.sale_combo.currentData()
+        if sale_id is None:
+            return {
+                "returned_value": 0.0,
+                "deduction": 0.0,
+                "net_value": 0.0,
+                "available_paid": 0.0,
+                "refund_cap": 0.0,
+            }
+        pct = self.deduction_combo.currentData()
+        return self.service.preview_return_summary(
+            sale_id,
+            self._selected_items(),
+            deduction_pct=pct,
+        )
+
+    def _return_value(self) -> float:
+        return self._preview_summary()["returned_value"]
 
     def _exchange_value(self) -> float:
         return round(sum(i.quantity * (i.selling_price or 0) for i in self.exchange_items), 2)
@@ -373,12 +401,13 @@ class ReturnDialog(BaseDialog):
         self._update_summary()
 
     def _update_summary(self) -> None:
-        value = self._return_value()
+        summary = self._preview_summary()
+        value = summary["returned_value"]
+        deduction = summary["deduction"]
+        net_value = summary["net_value"]
+        refund_cap = summary["refund_cap"]
         refund_type = self.refund_combo.currentData()
         pct = self.deduction_combo.currentData()
-        deduction = round(value * pct / 100, 2) if pct > 0 else 0.0
-        net_value = round(max(value - deduction, 0), 2)
-        refund_cap = min(net_value, self.sale_paid) if hasattr(self, "sale_paid") else net_value
         if refund_type == RefundType.CASH:
             self.refund_amount_spin.setRange(0, max(refund_cap, 0.0))
             if self.refund_amount_spin.value() > refund_cap:
@@ -397,20 +426,21 @@ class ReturnDialog(BaseDialog):
                     f"Refundable (max): <b>{format_money(refund_cap)}</b>"
                 )
         elif refund_type == RefundType.STORE_CREDIT:
-            self.store_credit_spin.setRange(0, max(net_value, 0.0))
-            if self.store_credit_spin.value() > net_value:
-                self.store_credit_spin.setValue(net_value)
+            self.store_credit_spin.setRange(0, max(refund_cap, 0.0))
+            if self.store_credit_spin.value() > refund_cap:
+                self.store_credit_spin.setValue(refund_cap)
             if deduction > 0:
                 self.summary_label.setText(
                     f"Return value: <b>{format_money(value)}</b> &nbsp; "
                     f"Refund deduction fee ({pct}%): "
                     f"<b>-{format_money(deduction)}</b> &nbsp; "
-                    f"Net value: <b>{format_money(net_value)}</b>"
+                    f"Net value: <b>{format_money(net_value)}</b> &nbsp; "
+                    f"Store credit (max): <b>{format_money(refund_cap)}</b>"
                 )
             else:
                 self.summary_label.setText(
                     f"Return value: <b>{format_money(value)}</b> &nbsp; "
-                    f"Store credit: <b>{format_money(net_value)}</b>"
+                    f"Store credit (max): <b>{format_money(refund_cap)}</b>"
                 )
         else:
             new_value = self._exchange_value()
@@ -433,22 +463,7 @@ class ReturnDialog(BaseDialog):
 
     # ---- Accept ----
     def ok(self) -> bool:
-        items: list[ReturnItemData] = []
-        for row in range(self.items_table.rowCount()):
-            spin = self._return_qty_spin(row)
-            item = self.items_table.item(row, 0)
-            if spin is None or item is None:
-                continue
-            quantity = spin.value()
-            if quantity <= 0:
-                continue
-            items.append(
-                ReturnItemData(
-                    sale_item_id=item.data(Qt.ItemDataRole.UserRole),
-                    quantity=quantity,
-                    product_unit_id=item.data(Qt.ItemDataRole.UserRole + 1),
-                )
-            )
+        items = self._selected_items()
         if not items:
             show_info(self, "No items", "Enter at least one item to return.")
             return False
@@ -457,10 +472,8 @@ class ReturnDialog(BaseDialog):
         is_exchange = refund_type == RefundType.EXCHANGE
         refund_amount = round(self.refund_amount_spin.value(), 2)
         store_credit = round(self.store_credit_spin.value(), 2)
-        returned_value = self._return_value()
-
-        deduction = round(returned_value * self.deduction_combo.currentData() / 100, 2) if self.deduction_combo.currentData() > 0 else 0.0
-        net_value = round(max(returned_value - deduction, 0), 2)
+        summary = self._preview_summary()
+        refund_cap = summary["refund_cap"]
 
         if refund_type == RefundType.CASH and refund_amount <= 0:
             show_info(self, "Refund required", "Enter the cash refund amount.")
@@ -471,22 +484,20 @@ class ReturnDialog(BaseDialog):
         if is_exchange and not self.exchange_items:
             show_info(self, "Exchange items", "Add at least one exchange item.")
             return False
-        if refund_type == RefundType.CASH:
-            refund_cap = min(net_value, self.sale_paid) if hasattr(self, "sale_paid") else net_value
-            if refund_amount > refund_cap + 0.005:
-                show_info(
-                    self,
-                    "Refund too large",
-                    f"Cash refund ({format_money(refund_amount)}) cannot exceed "
-                    f"the refundable amount ({format_money(refund_cap)}).",
-                )
-                return False
-        if refund_type == RefundType.STORE_CREDIT and store_credit > net_value + 0.005:
+        if refund_type == RefundType.CASH and refund_amount > refund_cap + 0.005:
+            show_info(
+                self,
+                "Refund too large",
+                f"Cash refund ({format_money(refund_amount)}) cannot exceed "
+                f"the refundable amount ({format_money(refund_cap)}).",
+            )
+            return False
+        if refund_type == RefundType.STORE_CREDIT and store_credit > refund_cap + 0.005:
             show_info(
                 self,
                 "Credit too large",
                 f"Store credit ({format_money(store_credit)}) cannot exceed "
-                f"the net value ({format_money(net_value)}).",
+                f"the refundable store credit ({format_money(refund_cap)}).",
             )
             return False
 

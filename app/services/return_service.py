@@ -279,9 +279,9 @@ class ReturnService(ServiceBase):
                     old_product_unit_id=old_unit_ids[0] if old_unit_ids else None,
                     new_product_id=first_new.product_id,
                     new_product_unit_id=new_unit_id,
-                    old_value=float(net_old_value),
-                    new_value=float(new_value),
-                    difference=float(difference),
+                    old_value=net_old_value,
+                    new_value=new_value,
+                    difference=difference,
                     exchange_date=data.return_date or datetime.now(),
                 )
             )
@@ -322,9 +322,7 @@ class ReturnService(ServiceBase):
                     "Exchange reconciliation failed: new sale not fully paid."
                 )
 
-            customer.store_credit = float(
-                _money(customer.store_credit) - store_credit_used
-            )
+            customer.store_credit = _money(customer.store_credit) - store_credit_used
             AuditService(self.session, self.current_user).log(
                 AUDIT_RETURN_CREATED,
                 "Return",
@@ -691,6 +689,45 @@ class ReturnService(ServiceBase):
         pct = self.settings.get_float("return_deduction_pct") if is_expired else 0.0
         return is_expired, pct
 
+    def preview_return_summary(
+        self,
+        sale_id: int,
+        items: list[ReturnItemData],
+        deduction_pct: float | None = None,
+        deduction_amount: float | None = None,
+    ) -> dict[str, float]:
+        """Return reconciled preview totals for the UI dialog using the exact
+        same Decimal logic as create_return (including discounts, tax,
+        deductions, and prior store credits)."""
+        self.require_permission("RETURNS_CREATE")
+        sale = self.sale_repo.get_or_404(sale_id)
+        _, prior_credits = self._prior_return_totals(sale.id)
+        available_paid = max(_money(sale.paid) - prior_credits, ZERO)
+        if not items:
+            return {
+                "returned_value": 0.0,
+                "deduction": 0.0,
+                "net_value": 0.0,
+                "available_paid": float(available_paid),
+                "refund_cap": 0.0,
+            }
+        _, amounts = self._validate_return_items(items, sale)
+        deduction_fee = self._compute_refund_deduction(
+            sale,
+            amounts.returned_value,
+            deduction_pct=deduction_pct,
+            deduction_amount=deduction_amount,
+        )
+        net_value = max(amounts.returned_value - deduction_fee, ZERO)
+        refund_cap = min(net_value, available_paid)
+        return {
+            "returned_value": float(amounts.returned_value),
+            "deduction": float(deduction_fee),
+            "net_value": float(net_value),
+            "available_paid": float(available_paid),
+            "refund_cap": float(refund_cap),
+        }
+
     # ---- Effects ----
     def _build_return(
         self,
@@ -713,9 +750,9 @@ class ReturnService(ServiceBase):
             return_date=return_date or datetime.now(),
             return_type=ReturnType.FULL if amounts.is_full_return else ReturnType.PARTIAL,
             refund_type=refund_type,
-            refund_amount=float(refund_amount),
-            store_credit=float(store_credit),
-            warranty_deduction=float(warranty_deduction),
+            refund_amount=refund_amount,
+            store_credit=store_credit,
+            warranty_deduction=warranty_deduction,
             is_exchange=is_exchange,
             status="COMPLETED",
             notes=notes,
@@ -731,7 +768,7 @@ class ReturnService(ServiceBase):
                     product_id=sale_item.product_id,
                     product_unit_id=unit.id if unit is not None else None,
                     quantity=quantity,
-                    amount=float(value),
+                    amount=value,
                 )
             )
             self._restore_stock(sale, sale_item, unit, quantity, ret)
@@ -752,9 +789,7 @@ class ReturnService(ServiceBase):
             customer = self.session.get(Customer, sale.customer_id)
             if customer is None:
                 raise ValidationError("Customer no longer exists.")
-            customer.store_credit = float(
-                _money(customer.store_credit) + store_credit
-            )
+            customer.store_credit = _money(customer.store_credit) + store_credit
 
         AuditService(self.session, self.current_user).log(
             AUDIT_RETURN_CREATED,
@@ -813,19 +848,19 @@ class ReturnService(ServiceBase):
         new_subtotal = max(_money(sale.subtotal) - returned_subtotal, ZERO)
         new_tax = max(_money(sale.tax) - returned_tax, ZERO)
         new_total = max(_money(sale.total) - returned_value, ZERO)
-        sale.subtotal = float(new_subtotal)
-        sale.tax = float(new_tax)
-        sale.total = float(new_total)
+        sale.subtotal = new_subtotal
+        sale.tax = new_tax
+        sale.total = new_total
 
         new_paid = _money(sale.paid)
         if refund_amount > ZERO:
             new_paid = max(new_paid - refund_amount, ZERO)
-            sale.paid = float(new_paid)
+            sale.paid = new_paid
             self.session.add(
                 Payment(
                     sale_id=sale.id,
                     customer_id=sale.customer_id,
-                    amount=float(-refund_amount),
+                    amount=-refund_amount,
                     method=PaymentMethod.CASH,
                     payment_date=ret.return_date,
                     reference=ret.return_number,
@@ -841,7 +876,7 @@ class ReturnService(ServiceBase):
 
         total_credits = prior_credits + store_credit
         effective_paid = max(new_paid - total_credits, ZERO)
-        sale.balance = float(max(new_total - effective_paid, ZERO))
+        sale.balance = max(new_total - effective_paid, ZERO)
 
     def _update_sale_status(
         self,

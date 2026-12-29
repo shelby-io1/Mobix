@@ -1062,3 +1062,160 @@ def test_rollback_on_customer_balance_update_failure(session):
     assert SaleStatus(sale.status) == SaleStatus.COMPLETED
     assert float(sale.total) == pytest.approx(10000)
     assert float(sale.balance) == pytest.approx(0)
+
+
+# ---- 15. Remaining risk fixes ----
+def test_preview_return_summary_matches_discounted_taxed_and_prior_credit(session):
+    SettingsService(session).set("tax_enabled", "true")
+    SettingsService(session).set("tax_rate", "10")
+
+    product = _product(session, "RET-PREV-1", price=10000)
+    _stock(session, product.id, 5)
+    customer = _customer(session, "RET-PREV-C1")
+
+    # 2 items @ 10000 = 20000; header discount 2000 -> taxable 18000; tax 10% = 1800; total = 19800
+    sale = SaleService(session).create_sale(
+        SaleData(
+            customer_id=customer.id,
+            discount=2000,
+            items=[CartItemData(product_id=product.id, quantity=2, selling_price=10000)],
+            payments=[SalePaymentData(amount=19800)],
+        )
+    )
+    svc = ReturnService(session)
+    sale_item_id = sale.items[0].id
+
+    # Preview 1 of 2 items with 10% deduction:
+    # returned_value = 9900, deduction = 990, net_value = 8910, available_paid = 19800, refund_cap = 8910
+    summary = svc.preview_return_summary(
+        sale.id,
+        [ReturnItemData(sale_item_id=sale_item_id, quantity=1)],
+        deduction_pct=10,
+    )
+    assert summary["returned_value"] == pytest.approx(9900.0)
+    assert summary["deduction"] == pytest.approx(990.0)
+    assert summary["net_value"] == pytest.approx(8910.0)
+    assert summary["available_paid"] == pytest.approx(19800.0)
+    assert summary["refund_cap"] == pytest.approx(8910.0)
+
+    # Issue store credit for 1st item (9900)
+    svc.create_return(
+        ReturnData(
+            sale_id=sale.id,
+            items=[ReturnItemData(sale_item_id=sale_item_id, quantity=1)],
+            refund_type=RefundType.STORE_CREDIT,
+            store_credit=9900,
+        )
+    )
+    session.flush()
+
+    # Preview remaining item: available_paid must reflect prior store credit (19800 - 9900 = 9900)
+    summary2 = svc.preview_return_summary(
+        sale.id,
+        [ReturnItemData(sale_item_id=sale_item_id, quantity=1)],
+        deduction_pct=0,
+    )
+    assert summary2["returned_value"] == pytest.approx(9900.0)
+    assert summary2["available_paid"] == pytest.approx(9900.0)
+    assert summary2["refund_cap"] == pytest.approx(9900.0)
+
+
+def test_multi_unit_serialized_sale_creates_per_unit_sale_items_and_returns_individually(session):
+    product = _product(
+        session, "RET-MULTI-S1", product_type=ProductType.SERIALIZED, price=15000
+    )
+    _stock_serialized(session, product.id, ["359990000000101", "359990000000102"])
+    units = InventoryService(session).unit_repo.available_for_product(product.id)
+
+    # Single CartItemData with quantity=2 and 2 serialized units + 1000 line discount
+    sale = SaleService(session).create_sale(
+        SaleData(
+            items=[
+                CartItemData(
+                    product_id=product.id,
+                    quantity=2,
+                    unit_ids=[units[0].id, units[1].id],
+                    selling_price=15000,
+                    discount=1000,
+                )
+            ],
+            payments=[SalePaymentData(amount=29000)],
+        )
+    )
+    session.flush()
+
+    assert len(sale.items) == 2
+    assert {si.product_unit_id for si in sale.items} == {units[0].id, units[1].id}
+    assert all(si.quantity == 1 for si in sale.items)
+    assert sum(float(si.line_total) for si in sale.items) == pytest.approx(29000)
+
+    svc = ReturnService(session)
+    returnable = svc.returnable_items(sale.id)
+    assert len(returnable) == 2
+    assert {u.id for _, _, _, u in returnable} == {units[0].id, units[1].id}
+
+    # Mismatched unit on first SaleItem is rejected
+    first_item = next(si for si in sale.items if si.product_unit_id == units[0].id)
+    with pytest.raises(ValidationError):
+        svc.create_return(
+            ReturnData(
+                sale_id=sale.id,
+                items=[
+                    ReturnItemData(
+                        sale_item_id=first_item.id,
+                        quantity=1,
+                        product_unit_id=units[1].id,
+                    )
+                ],
+                refund_type=RefundType.CASH,
+                refund_amount=14500,
+            )
+        )
+
+    # Valid return of first unit only
+    svc.create_return(
+        ReturnData(
+            sale_id=sale.id,
+            items=[
+                ReturnItemData(
+                    sale_item_id=first_item.id,
+                    quantity=1,
+                    product_unit_id=units[0].id,
+                )
+            ],
+            refund_type=RefundType.CASH,
+            refund_amount=14500,
+        )
+    )
+    session.flush()
+    assert UnitStatus(units[0].status) == UnitStatus.IN_STOCK
+    assert UnitStatus(units[1].status) == UnitStatus.SOLD
+    assert len(svc.returnable_items(sale.id)) == 1
+
+
+def test_return_persists_decimal_without_float_drift(session):
+    from decimal import Decimal
+
+    product = _product(session, "RET-DEC-1", price=19.99, cost=10.00)
+    _stock(session, product.id, 5, cost=10.00)
+    sale = SaleService(session).create_sale(
+        SaleData(
+            items=[CartItemData(product_id=product.id, quantity=3, selling_price=19.99)],
+            payments=[SalePaymentData(amount=59.97)],
+        )
+    )
+
+    ret = ReturnService(session).create_return(
+        ReturnData(
+            sale_id=sale.id,
+            items=[ReturnItemData(sale_item_id=sale.items[0].id, quantity=1)],
+            refund_type=RefundType.CASH,
+            refund_amount=19.99,
+        )
+    )
+    session.flush()
+
+    assert Decimal(str(ret.refund_amount)) == Decimal("19.99")
+    assert Decimal(str(sale.total)) == Decimal("39.98")
+    assert Decimal(str(sale.paid)) == Decimal("39.98")
+    assert Decimal(str(sale.balance)) == Decimal("0.00")

@@ -126,6 +126,10 @@ class SaleService(ServiceBase):
                     raise ValidationError(
                         f"'{product.name}' needs {item.quantity} serialized unit(s)."
                     )
+                if len(set(item.unit_ids)) != len(item.unit_ids):
+                    raise ValidationError(
+                        f"Duplicate serialized unit selected for '{product.name}'."
+                    )
                 available = {
                     u.id
                     for u in self.inventory.unit_repo.available_for_product(product.id)
@@ -205,16 +209,36 @@ class SaleService(ServiceBase):
             price = item.selling_price if item.selling_price is not None else float(product.selling_price or 0)
             line_total = round(item.quantity * price - item.discount, 2)
 
-            unit_id = None
             if product.product_type == ProductType.SERIALIZED:
-                unit_id = item.unit_ids[0]
                 self._sell_units(product, item.unit_ids, sale, price)
-                for unit_id in item.unit_ids:
-                    unit = self.session.get(ProductUnit, unit_id)
+                total_disc = round(float(item.discount or 0), 2)
+                remaining_disc = total_disc
+                count = len(item.unit_ids)
+                for idx, uid in enumerate(item.unit_ids):
+                    unit = self.session.get(ProductUnit, uid)
                     if unit is not None:
                         WarrantyService(self.session, self.current_user).register_from_sale(
                             sale, product, unit
                         )
+                    if idx == count - 1:
+                        unit_disc = round(remaining_disc, 2)
+                    else:
+                        unit_disc = round(total_disc / count, 2)
+                        remaining_disc = round(remaining_disc - unit_disc, 2)
+                    self.session.add(
+                        SaleItem(
+                            sale_id=sale.id,
+                            product_id=item.product_id,
+                            product_unit_id=uid,
+                            quantity=1,
+                            cost_price=float(product.cost_price or 0),
+                            selling_price=price,
+                            discount=unit_disc,
+                            tax=0,
+                            line_total=round(price - unit_disc, 2),
+                        )
+                    )
+                self.session.flush()
             else:
                 self.inventory._apply_movement(
                     product,
@@ -225,20 +249,20 @@ class SaleService(ServiceBase):
                     user_id=self.current_user.id if self.current_user else None,
                 )
 
-            self.session.add(
-                SaleItem(
-                    sale_id=sale.id,
-                    product_id=item.product_id,
-                    product_unit_id=unit_id,
-                    quantity=item.quantity,
-                    cost_price=float(product.cost_price or 0),
-                    selling_price=price,
-                    discount=item.discount,
-                    tax=0,
-                    line_total=line_total,
+                self.session.add(
+                    SaleItem(
+                        sale_id=sale.id,
+                        product_id=item.product_id,
+                        product_unit_id=None,
+                        quantity=item.quantity,
+                        cost_price=float(product.cost_price or 0),
+                        selling_price=price,
+                        discount=item.discount,
+                        tax=0,
+                        line_total=line_total,
+                    )
                 )
-            )
-            self.session.flush()
+                self.session.flush()
 
     def _sell_units(self, product: Product, unit_ids: list[int], sale: Sale, price: float) -> None:
         for unit_id in unit_ids:
