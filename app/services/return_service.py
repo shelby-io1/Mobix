@@ -4,11 +4,11 @@ A return never deletes the original sale. It records a ``Return`` (with
 line items), adjusts inventory (stock back for non-serialized products,
 unit status back to IN_STOCK for serialized products so they are
 resellable again), applies accounting adjustments to the sale header
-(subtotal/total reduced by the returned value, paid reduced by any cash
-refund) and issues store credit when requested. Exchanges additionally
-sell the replacement product and consume the store credit that was just
-issued. Cash refunds are also recorded on the cash register so the
-refunded money is tracked.
+(subtotal/tax/total reduced by the returned value, paid reduced by any
+cash refund) and issues store credit when requested. Exchanges
+additionally sell the replacement product and consume the store credit
+that was just issued. Cash refunds are also recorded on the cash register
+so the refunded money is tracked.
 
 Every operation runs inside a SAVEPOINT so a failure leaves the sale,
 stock and customer balances untouched.
@@ -18,6 +18,9 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from datetime import datetime
+from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
+
+from sqlalchemy import func, select
 
 from ..core.constants import AUDIT_RETURN_CREATED, DEFAULT_RETURN_PREFIX
 from ..core.exceptions import BusinessRuleError, ValidationError
@@ -31,9 +34,9 @@ from ..models.enums import (
     SaleStatus,
     UnitStatus,
 )
+from ..models.payment import Payment
 from ..models.product import Product
 from ..models.product_unit import ProductUnit
-from ..models.payment import Payment
 from ..models.returns import Exchange, Return, ReturnItem
 from ..models.sale import Sale
 from ..models.sale_item import SaleItem
@@ -46,6 +49,30 @@ from .inventory_service import InventoryService
 from .sale_service import CartItemData, SaleData, SalePaymentData, SaleService
 from .settings_service import SettingsService
 from .warranty_service import WarrantyService
+
+ZERO = Decimal("0.00")
+CENT = Decimal("0.01")
+HUNDRED = Decimal("100")
+
+
+def _to_raw_decimal(value: float | int | Decimal | None, field_name: str = "amount") -> Decimal:
+    if value is None:
+        return Decimal("0")
+    if isinstance(value, Decimal):
+        if not value.is_finite():
+            raise ValidationError(f"Invalid {field_name}.")
+        return value
+    try:
+        dec = Decimal(str(value))
+    except (InvalidOperation, ValueError, TypeError) as exc:
+        raise ValidationError(f"Invalid {field_name}.") from exc
+    if not dec.is_finite():
+        raise ValidationError(f"Invalid {field_name}.")
+    return dec
+
+
+def _money(value: float | int | Decimal | None, field_name: str = "amount") -> Decimal:
+    return _to_raw_decimal(value, field_name).quantize(CENT, rounding=ROUND_HALF_UP)
 
 
 @dataclass
@@ -77,6 +104,16 @@ class ReturnData:
     return_date: datetime | None = None
     notes: str | None = None
     refund_deduction_pct: float | None = None
+    deduction_amount: float | None = None
+
+
+@dataclass
+class _ReturnAmounts:
+    returned_subtotal: Decimal
+    returned_discount: Decimal
+    returned_tax: Decimal
+    returned_value: Decimal
+    is_full_return: bool
 
 
 class ReturnService(ServiceBase):
@@ -123,30 +160,49 @@ class ReturnService(ServiceBase):
         prefix = self.settings.get("return_prefix") or DEFAULT_RETURN_PREFIX
         return f"{prefix}-{self.repo.next_sequence():06d}"
 
+    def _prior_return_totals(self, sale_id: int) -> tuple[Decimal, Decimal]:
+        """Return (prior_cash_refunds, prior_store_credits) already issued on a sale."""
+        row = self.session.execute(
+            select(
+                func.coalesce(func.sum(Return.refund_amount), 0),
+                func.coalesce(func.sum(Return.store_credit), 0),
+            ).where(Return.sale_id == sale_id)
+        ).one()
+        return _money(row[0]), _money(row[1])
+
     # ---- Creation ----
     def create_return(self, data: ReturnData) -> Return:
         self.require_permission("RETURNS_CREATE")
-        sale = self.sale_repo.get_or_404(data.sale_id)
-        self._validate_sale(sale)
-        validated = self._validate_return_items(data.items, sale)
-        returned_value = round(sum(value for _, _, _, value in validated), 2)
-        self._validate_refund(data, sale, returned_value)
         if data.is_exchange:
             raise BusinessRuleError("Use create_exchange() for exchanges.")
-
-        deduction_fee = self._compute_refund_deduction(
-            sale, returned_value, data.refund_deduction_pct
-        )
+        sale = self.sale_repo.get_or_404(data.sale_id)
+        self._validate_sale(sale)
+        validated, amounts = self._validate_return_items(data.items, sale)
 
         with self.session.begin_nested():
+            deduction_fee = self._compute_refund_deduction(
+                sale,
+                amounts.returned_value,
+                data.refund_deduction_pct,
+                data.deduction_amount,
+            )
+            net_refundable = amounts.returned_value - deduction_fee
+            if net_refundable < ZERO:
+                raise ValidationError("Net refundable amount cannot be negative.")
+
+            refund_amount, store_credit, prior_credits = self._validate_refund(
+                data, sale, net_refundable
+            )
+
             ret = self._build_return(
                 sale,
                 validated,
+                amounts=amounts,
                 refund_type=data.refund_type,
-                refund_amount=round(data.refund_amount, 2),
-                store_credit=round(data.store_credit, 2),
+                refund_amount=refund_amount,
+                store_credit=store_credit,
+                prior_credits=prior_credits,
                 is_exchange=False,
-                returned_value=returned_value,
                 warranty_deduction=deduction_fee,
                 return_date=data.return_date,
                 notes=data.notes,
@@ -162,44 +218,57 @@ class ReturnService(ServiceBase):
             raise ValidationError(
                 "An exchange needs a sale recorded against a customer."
             )
-        validated = self._validate_return_items(data.items, sale)
-        old_value = round(sum(value for _, _, _, value in validated), 2)
-        if old_value <= 0:
+        validated, amounts = self._validate_return_items(data.items, sale)
+        old_value = amounts.returned_value
+        if old_value <= ZERO:
             raise ValidationError("Select at least one item to return.")
         if not data.exchange_items:
             raise ValidationError("An exchange needs at least one new item.")
 
-        deduction_fee = self._compute_refund_deduction(
-            sale, old_value, data.refund_deduction_pct
-        )
-        net_old_value = round(max(old_value - deduction_fee, 0), 2)
-
         new_items, new_value = self._validate_exchange_items(data.exchange_items)
-        difference = round(new_value - net_old_value, 2)
         customer = self.session.get(Customer, sale.customer_id)
         if customer is None:
             raise ValidationError("Customer no longer exists.")
 
         with self.session.begin_nested():
+            deduction_fee = self._compute_refund_deduction(
+                sale,
+                old_value,
+                data.refund_deduction_pct,
+                data.deduction_amount,
+            )
+            net_old_value = old_value - deduction_fee
+            if net_old_value < ZERO:
+                raise ValidationError("Net refundable amount cannot be negative.")
+
+            _, prior_credits = self._prior_return_totals(sale.id)
+            available_paid = max(_money(sale.paid) - prior_credits, ZERO)
+            if net_old_value > available_paid:
+                raise ValidationError(
+                    f"Exchange credit ({net_old_value:.2f}) exceeds available paid "
+                    f"amount ({available_paid:.2f})."
+                )
+
+            difference = new_value - net_old_value
+
             ret = self._build_return(
                 sale,
                 validated,
+                amounts=amounts,
                 refund_type=RefundType.EXCHANGE,
-                refund_amount=0.0,
+                refund_amount=ZERO,
                 store_credit=net_old_value,
+                prior_credits=prior_credits,
                 is_exchange=True,
-                returned_value=old_value,
                 warranty_deduction=deduction_fee,
                 return_date=data.return_date,
                 notes=data.notes,
             )
 
             old_unit_ids = [
-                unit_id
-                for item in sale.items
-                for unit_id in ([item.product_unit_id] if item.product_unit_id else [])
+                unit.id for _, _, unit, _ in validated if unit is not None
             ]
-            old_product_id = sale.items[0].product_id if sale.items else None
+            old_product_id = validated[0][0].product_id if validated else None
             first_new = new_items[0]
             new_unit_id = first_new.unit_ids[0] if first_new.unit_ids else None
             self.session.add(
@@ -210,27 +279,27 @@ class ReturnService(ServiceBase):
                     old_product_unit_id=old_unit_ids[0] if old_unit_ids else None,
                     new_product_id=first_new.product_id,
                     new_product_unit_id=new_unit_id,
-                    old_value=net_old_value,
-                    new_value=new_value,
-                    difference=difference,
+                    old_value=float(net_old_value),
+                    new_value=float(new_value),
+                    difference=float(difference),
                     exchange_date=data.return_date or datetime.now(),
                 )
             )
 
             payments: list[SalePaymentData] = []
-            if difference > 0:
+            if difference > ZERO:
                 payments.append(
                     SalePaymentData(
-                        amount=difference,
+                        amount=float(difference),
                         method=data.extra_payment_method,
                         reference=data.extra_payment_reference,
                     )
                 )
-            store_credit_used = round(min(net_old_value, new_value), 2)
-            if store_credit_used > 0:
+            store_credit_used = min(net_old_value, new_value)
+            if store_credit_used > ZERO:
                 payments.append(
                     SalePaymentData(
-                        amount=store_credit_used,
+                        amount=float(store_credit_used),
                         method=PaymentMethod.STORE_CREDIT,
                         reference=ret.return_number,
                     )
@@ -248,13 +317,13 @@ class ReturnService(ServiceBase):
                     notes=f"Exchange against {ret.return_number}",
                 )
             )
-            if float(new_sale.balance or 0) > 0.005:
+            if _money(new_sale.balance) > ZERO:
                 raise ValidationError(
                     "Exchange reconciliation failed: new sale not fully paid."
                 )
 
-            customer.store_credit = round(
-                float(customer.store_credit or 0) - store_credit_used, 2
+            customer.store_credit = float(
+                _money(customer.store_credit) - store_credit_used
             )
             AuditService(self.session, self.current_user).log(
                 AUDIT_RETURN_CREATED,
@@ -275,34 +344,45 @@ class ReturnService(ServiceBase):
         self,
         items: list[ReturnItemData],
         sale: Sale,
-    ) -> list[tuple[SaleItem, int, object | None, float]]:
+    ) -> tuple[list[tuple[SaleItem, int, ProductUnit | None, Decimal]], _ReturnAmounts]:
         if not items:
             raise ValidationError("Select at least one item to return.")
         prior = self.repo.returned_quantities(sale.id)
         sale_items = {item.id: item for item in sale.items}
-        validated: list[tuple[SaleItem, int, object | None, float]] = []
+
+        requested_by_item: dict[int, int] = {}
+        seen_unit_ids: set[int] = set()
+        serialized_entries: list[tuple[SaleItem, int, ProductUnit]] = []
+
         for request in items:
             sale_item = sale_items.get(request.sale_item_id)
             if sale_item is None:
                 raise ValidationError(
                     f"Line item #{request.sale_item_id} does not belong to this sale."
                 )
-            if request.quantity <= 0:
+            if not isinstance(request.quantity, int) or isinstance(request.quantity, bool) or request.quantity <= 0:
                 raise ValidationError("Return quantity must be greater than zero.")
-            remaining = sale_item.quantity - prior.get(sale_item.id, 0)
-            if request.quantity > remaining:
-                raise ValidationError(
-                    f"Only {remaining} of '{sale_item.product.name}' can be returned."
-                )
 
             product = sale_item.product
-            unit = None
             if product.product_type == ProductType.SERIALIZED:
-                unit_id = request.product_unit_id or sale_item.product_unit_id
+                if request.quantity != 1:
+                    raise ValidationError(
+                        "Serialized items are returned one unit at a time."
+                    )
+                unit_id = (
+                    request.product_unit_id
+                    if request.product_unit_id is not None
+                    else sale_item.product_unit_id
+                )
                 if unit_id is None:
                     raise ValidationError(
                         f"'{product.name}' is serialized; specify the unit to return."
                     )
+                if unit_id in seen_unit_ids:
+                    raise ValidationError(
+                        f"Unit #{unit_id} is listed more than once in this return."
+                    )
+                seen_unit_ids.add(unit_id)
                 unit = self.session.get(ProductUnit, unit_id)
                 if (
                     unit is None
@@ -314,55 +394,196 @@ class ReturnService(ServiceBase):
                         f"Unit #{unit_id} was not sold on this sale and "
                         "cannot be returned."
                     )
-                if request.quantity != 1:
+                if (
+                    sale_item.product_unit_id is not None
+                    and sale_item.quantity == 1
+                    and unit_id != sale_item.product_unit_id
+                ):
                     raise ValidationError(
-                        "Serialized items are returned one unit at a time."
+                        f"Unit #{unit_id} does not match line item #{sale_item.id}."
+                    )
+                serialized_entries.append((sale_item, 1, unit))
+            else:
+                if request.product_unit_id is not None:
+                    raise ValidationError(
+                        f"'{product.name}' is not serialized and cannot specify a unit."
                     )
 
-            unit_value = round(float(sale_item.line_total) / sale_item.quantity, 2)
-            value = round(request.quantity * unit_value, 2)
-            validated.append((sale_item, request.quantity, unit, value))
-        return validated
+            requested_by_item[sale_item.id] = (
+                requested_by_item.get(sale_item.id, 0) + request.quantity
+            )
+
+        # Validate aggregated quantities per sale item against remaining quantities.
+        for sale_item_id, total_requested in requested_by_item.items():
+            sale_item = sale_items[sale_item_id]
+            remaining = sale_item.quantity - prior.get(sale_item_id, 0)
+            if total_requested > remaining:
+                raise ValidationError(
+                    f"Only {remaining} of '{sale_item.product.name}' can be returned."
+                )
+
+        # Build deduplicated/aggregated line entries with exact Decimal subtotals.
+        raw_lines: list[tuple[SaleItem, int, ProductUnit | None, Decimal]] = []
+        serialized_seen: set[int] = set()
+        for sale_item, qty, unit in serialized_entries:
+            line_subtotal = self._line_return_subtotal(
+                sale_item, qty, prior.get(sale_item.id, 0) + (1 if sale_item.id in serialized_seen else 0)
+            )
+            serialized_seen.add(sale_item.id)
+            raw_lines.append((sale_item, qty, unit, line_subtotal))
+
+        for sale_item_id, total_requested in requested_by_item.items():
+            sale_item = sale_items[sale_item_id]
+            if sale_item.product.product_type == ProductType.SERIALIZED:
+                continue
+            line_subtotal = self._line_return_subtotal(
+                sale_item, total_requested, prior.get(sale_item_id, 0)
+            )
+            raw_lines.append((sale_item, total_requested, None, line_subtotal))
+
+        # Check whether this return completes returning all items on the sale.
+        is_full_return = all(
+            prior.get(si.id, 0) + requested_by_item.get(si.id, 0) >= si.quantity
+            for si in sale.items
+        )
+
+        amounts = self._compute_return_amounts(sale, raw_lines, is_full_return)
+        allocated = self._allocate_line_amounts(raw_lines, amounts.returned_value)
+        return allocated, amounts
+
+    @staticmethod
+    def _line_return_subtotal(sale_item: SaleItem, qty: int, already_returned: int) -> Decimal:
+        line_total = _money(sale_item.line_total)
+        total_qty = Decimal(sale_item.quantity)
+        unit_value = line_total / total_qty
+        if already_returned + qty == sale_item.quantity:
+            prior_subtotal = (unit_value * Decimal(already_returned)).quantize(
+                CENT, rounding=ROUND_HALF_UP
+            )
+            return max(line_total - prior_subtotal, ZERO)
+        return (unit_value * Decimal(qty)).quantize(CENT, rounding=ROUND_HALF_UP)
+
+    @staticmethod
+    def _compute_return_amounts(
+        sale: Sale,
+        raw_lines: list[tuple[SaleItem, int, ProductUnit | None, Decimal]],
+        is_full_return: bool,
+    ) -> _ReturnAmounts:
+        remaining_subtotal = _money(sale.subtotal)
+        remaining_tax = _money(sale.tax)
+        remaining_total = _money(sale.total)
+        remaining_discount = max(
+            remaining_subtotal + remaining_tax - remaining_total, ZERO
+        )
+
+        if is_full_return:
+            return _ReturnAmounts(
+                returned_subtotal=remaining_subtotal,
+                returned_discount=remaining_discount,
+                returned_tax=remaining_tax,
+                returned_value=remaining_total,
+                is_full_return=True,
+            )
+
+        returned_subtotal = sum((val for _, _, _, val in raw_lines), ZERO)
+        if remaining_subtotal > ZERO:
+            ratio = min(returned_subtotal / remaining_subtotal, Decimal("1"))
+        else:
+            ratio = Decimal("0")
+
+        returned_discount = (remaining_discount * ratio).quantize(
+            CENT, rounding=ROUND_HALF_UP
+        )
+        returned_tax = (remaining_tax * ratio).quantize(
+            CENT, rounding=ROUND_HALF_UP
+        )
+        returned_value = returned_subtotal - returned_discount + returned_tax
+        returned_value = max(min(returned_value, remaining_total), ZERO)
+        return _ReturnAmounts(
+            returned_subtotal=min(returned_subtotal, remaining_subtotal),
+            returned_discount=returned_discount,
+            returned_tax=returned_tax,
+            returned_value=returned_value,
+            is_full_return=False,
+        )
+
+    @staticmethod
+    def _allocate_line_amounts(
+        raw_lines: list[tuple[SaleItem, int, ProductUnit | None, Decimal]],
+        returned_value: Decimal,
+    ) -> list[tuple[SaleItem, int, ProductUnit | None, Decimal]]:
+        subtotal_sum = sum((val for _, _, _, val in raw_lines), ZERO)
+        if not raw_lines:
+            return []
+        if subtotal_sum == returned_value or subtotal_sum <= ZERO:
+            return raw_lines
+
+        allocated: list[tuple[SaleItem, int, ProductUnit | None, Decimal]] = []
+        running = ZERO
+        last_idx = len(raw_lines) - 1
+        for idx, (sale_item, qty, unit, line_sub) in enumerate(raw_lines):
+            if idx == last_idx:
+                amt = max(returned_value - running, ZERO)
+            else:
+                amt = (returned_value * (line_sub / subtotal_sum)).quantize(
+                    CENT, rounding=ROUND_HALF_UP
+                )
+                running += amt
+            allocated.append((sale_item, qty, unit, amt))
+        return allocated
 
     def _validate_refund(
         self,
         data: ReturnData,
         sale: Sale,
-        returned_value: float,
-    ) -> None:
-        refund = round(data.refund_amount, 2)
-        credit = round(data.store_credit, 2)
-        if refund < 0 or credit < 0:
+        net_refundable: Decimal,
+    ) -> tuple[Decimal, Decimal, Decimal]:
+        raw_refund = _to_raw_decimal(data.refund_amount, "refund amount")
+        raw_credit = _to_raw_decimal(data.store_credit, "store credit")
+        if raw_refund < Decimal("0") or raw_credit < Decimal("0"):
             raise ValidationError("Refund amounts cannot be negative.")
-        if data.refund_type == RefundType.CASH:
-            if refund > returned_value + 0.005:
-                raise ValidationError(
-                    f"Cash refund ({refund:.2f}) cannot exceed the returned "
-                    f"value ({returned_value:.2f})."
-                )
-            if refund > float(sale.paid or 0) + 0.005:
-                raise ValidationError(
-                    f"Cash refund ({refund:.2f}) exceeds what was paid "
-                    f"({float(sale.paid or 0):.2f})."
-                )
-        elif data.refund_type == RefundType.STORE_CREDIT:
-            if sale.customer_id is None:
-                raise ValidationError(
-                    "Store credit needs a sale recorded against a customer."
-                )
-            if credit > returned_value + 0.005:
-                raise ValidationError(
-                    f"Store credit ({credit:.2f}) cannot exceed the returned "
-                    f"value ({returned_value:.2f})."
-                )
-        else:
+
+        refund = _money(raw_refund, "refund amount")
+        credit = _money(raw_credit, "store credit")
+
+        if data.refund_type not in (RefundType.CASH, RefundType.STORE_CREDIT):
             raise BusinessRuleError("Use create_exchange() for exchanges.")
+
+        if (data.refund_type == RefundType.STORE_CREDIT or credit > ZERO) and sale.customer_id is None:
+            raise ValidationError(
+                "Store credit needs a sale recorded against a customer."
+            )
+
+        combined = refund + credit
+        if combined > net_refundable:
+            raise ValidationError(
+                f"Combined cash refund ({refund:.2f}) and store credit ({credit:.2f}) "
+                f"({combined:.2f}) cannot exceed the net refundable amount "
+                f"({net_refundable:.2f})."
+            )
+
+        _, prior_credits = self._prior_return_totals(sale.id)
+        available_paid = max(_money(sale.paid) - prior_credits, ZERO)
+
+        if refund > available_paid:
+            raise ValidationError(
+                f"Cash refund ({refund:.2f}) exceeds what was paid "
+                f"({available_paid:.2f})."
+            )
+        if combined > available_paid:
+            raise ValidationError(
+                f"Combined cash refund ({refund:.2f}) and store credit ({credit:.2f}) "
+                f"({combined:.2f}) exceeds available paid amount "
+                f"({available_paid:.2f})."
+            )
+
+        return refund, credit, prior_credits
 
     def _validate_exchange_items(
         self,
         items: list[ExchangeItemData],
-    ) -> tuple[list[CartItemData], float]:
-        subtotal = 0.0
+    ) -> tuple[list[CartItemData], Decimal]:
+        subtotal = ZERO
         new_items: list[CartItemData] = []
         for item in items:
             if item.quantity <= 0:
@@ -370,53 +591,97 @@ class ReturnService(ServiceBase):
             product = self.session.get(Product, item.product_id)
             if product is None or not product.active:
                 raise ValidationError("Exchange product not found or inactive.")
-            price = (
+            price = _money(
                 item.selling_price
                 if item.selling_price is not None
-                else float(product.selling_price or 0)
+                else product.selling_price,
+                "selling price",
             )
-            if price <= 0:
+            if price <= ZERO:
                 raise ValidationError(f"'{product.name}' has no selling price.")
-            subtotal += item.quantity * price
+            subtotal += Decimal(item.quantity) * price
             new_items.append(
                 CartItemData(
                     product_id=item.product_id,
                     quantity=item.quantity,
                     unit_ids=list(item.unit_ids),
-                    selling_price=price,
+                    selling_price=float(price),
                 )
             )
-        taxable = subtotal
-        tax = (
-            round(taxable * self.settings.get_float("tax_rate") / 100, 2)
-            if self.settings.get_bool("tax_enabled")
-            else 0.0
-        )
-        new_value = round(subtotal + tax, 2)
+        if self.settings.get_bool("tax_enabled"):
+            tax_rate = _to_raw_decimal(self.settings.get_float("tax_rate"), "tax rate")
+            tax = (subtotal * tax_rate / HUNDRED).quantize(CENT, rounding=ROUND_HALF_UP)
+        else:
+            tax = ZERO
+        new_value = subtotal + tax
         return new_items, new_value
 
     # ---- Refund deduction fee ----
     def _compute_refund_deduction(
-        self, sale: Sale, returned_value: float, deduction_pct: float | None = None
-    ) -> float:
-        """Calculate deduction amount.
+        self,
+        sale: Sale,
+        returned_value: Decimal,
+        deduction_pct: float | Decimal | None = None,
+        deduction_amount: float | Decimal | None = None,
+    ) -> Decimal:
+        """Calculate and validate deduction amount using Decimal.
 
-        When the user explicitly selects a percentage in the dialog, it is
-        always applied.  Otherwise falls back to the setting default when
-        warranty has expired.
+        Validates that any percentage is within [0, 100], any explicit
+        deduction amount is nonnegative and does not exceed returned_value,
+        and the resulting net refundable value is nonnegative.
         """
-        if returned_value <= 0:
-            return 0.0
-        if deduction_pct is not None and deduction_pct > 0:
-            return round(returned_value * deduction_pct / 100, 2)
-        if deduction_pct is None:
+        if deduction_pct is not None:
+            pct = _to_raw_decimal(deduction_pct, "deduction percentage")
+            if pct < Decimal("0") or pct > HUNDRED:
+                raise ValidationError(
+                    "Deduction percentage must be between 0 and 100."
+                )
+        else:
+            pct = None
+
+        if deduction_amount is not None:
+            raw_amount = _to_raw_decimal(deduction_amount, "deduction amount")
+            if raw_amount < Decimal("0"):
+                raise ValidationError("Deduction amount cannot be negative.")
+            fee = _money(raw_amount, "deduction amount")
+            if fee > returned_value:
+                raise ValidationError(
+                    f"Deduction ({fee:.2f}) cannot exceed returned value "
+                    f"({returned_value:.2f})."
+                )
+            return fee
+
+        if returned_value <= ZERO:
+            return ZERO
+
+        if pct is not None:
+            fee = (returned_value * pct / HUNDRED).quantize(
+                CENT, rounding=ROUND_HALF_UP
+            )
+        else:
             warranty_svc = WarrantyService(self.session, self.current_user)
             if not warranty_svc.is_warranty_expired_for_sale(sale):
-                return 0.0
-            pct = self.settings.get_float("return_deduction_pct")
-            if pct > 0:
-                return round(returned_value * pct / 100, 2)
-        return 0.0
+                return ZERO
+            setting_pct = _to_raw_decimal(
+                self.settings.get_float("return_deduction_pct"),
+                "return deduction percentage",
+            )
+            if setting_pct < Decimal("0") or setting_pct > HUNDRED:
+                raise ValidationError(
+                    "Configured return deduction percentage must be between 0 and 100."
+                )
+            fee = (returned_value * setting_pct / HUNDRED).quantize(
+                CENT, rounding=ROUND_HALF_UP
+            )
+
+        if fee < ZERO:
+            raise ValidationError("Deduction amount cannot be negative.")
+        if fee > returned_value:
+            raise ValidationError(
+                f"Deduction ({fee:.2f}) cannot exceed returned value "
+                f"({returned_value:.2f})."
+            )
+        return fee
 
     def preview_refund_deduction(self, sale_id: int) -> tuple[bool, float]:
         """Return (is_expired, deduction_pct) for the UI to display info."""
@@ -430,30 +695,27 @@ class ReturnService(ServiceBase):
     def _build_return(
         self,
         sale: Sale,
-        validated: list[tuple[SaleItem, int, object | None, float]],
+        validated: list[tuple[SaleItem, int, ProductUnit | None, Decimal]],
+        amounts: _ReturnAmounts,
         refund_type: RefundType,
-        refund_amount: float,
-        store_credit: float,
+        refund_amount: Decimal,
+        store_credit: Decimal,
+        prior_credits: Decimal,
         is_exchange: bool,
-        returned_value: float,
-        warranty_deduction: float = 0.0,
+        warranty_deduction: Decimal = ZERO,
         return_date: datetime | None = None,
         notes: str | None = None,
     ) -> Return:
-        net_value = round(max(returned_value - warranty_deduction, 0), 2)
-        refund_amount = min(refund_amount, net_value)
-        store_credit = min(store_credit, net_value)
-
         ret = Return(
             return_number=self._next_number(),
             sale_id=sale.id,
             customer_id=sale.customer_id,
             return_date=return_date or datetime.now(),
-            return_type=ReturnType.FULL,
+            return_type=ReturnType.FULL if amounts.is_full_return else ReturnType.PARTIAL,
             refund_type=refund_type,
-            refund_amount=refund_amount,
-            store_credit=store_credit,
-            warranty_deduction=warranty_deduction,
+            refund_amount=float(refund_amount),
+            store_credit=float(store_credit),
+            warranty_deduction=float(warranty_deduction),
             is_exchange=is_exchange,
             status="COMPLETED",
             notes=notes,
@@ -469,19 +731,29 @@ class ReturnService(ServiceBase):
                     product_id=sale_item.product_id,
                     product_unit_id=unit.id if unit is not None else None,
                     quantity=quantity,
-                    amount=value,
+                    amount=float(value),
                 )
             )
             self._restore_stock(sale, sale_item, unit, quantity, ret)
-        self._apply_sale_accounting(sale, returned_value, refund_amount, ret)
+
+        self._apply_sale_accounting(
+            sale,
+            returned_subtotal=amounts.returned_subtotal,
+            returned_tax=amounts.returned_tax,
+            returned_value=amounts.returned_value,
+            refund_amount=refund_amount,
+            store_credit=store_credit,
+            prior_credits=prior_credits,
+            ret=ret,
+        )
         self._update_sale_status(sale, ret)
 
-        if store_credit > 0 and sale.customer_id is not None:
+        if store_credit > ZERO and sale.customer_id is not None:
             customer = self.session.get(Customer, sale.customer_id)
             if customer is None:
                 raise ValidationError("Customer no longer exists.")
-            customer.store_credit = round(
-                float(customer.store_credit or 0) + store_credit, 2
+            customer.store_credit = float(
+                _money(customer.store_credit) + store_credit
             )
 
         AuditService(self.session, self.current_user).log(
@@ -489,7 +761,7 @@ class ReturnService(ServiceBase):
             "Return",
             ret.id,
             f"Return {ret.return_number} created "
-            f"({returned_value:.2f} on {sale.invoice_number})",
+            f"({amounts.returned_value:.2f} on {sale.invoice_number})",
         )
         return ret
 
@@ -497,7 +769,7 @@ class ReturnService(ServiceBase):
         self,
         sale: Sale,
         sale_item: SaleItem,
-        unit: object | None,
+        unit: ProductUnit | None,
         quantity: int,
         ret: Return,
     ) -> None:
@@ -530,19 +802,30 @@ class ReturnService(ServiceBase):
     def _apply_sale_accounting(
         self,
         sale: Sale,
-        returned_value: float,
-        refund_amount: float,
+        returned_subtotal: Decimal,
+        returned_tax: Decimal,
+        returned_value: Decimal,
+        refund_amount: Decimal,
+        store_credit: Decimal,
+        prior_credits: Decimal,
         ret: Return,
     ) -> None:
-        sale.subtotal = max(round(float(sale.subtotal or 0) - returned_value, 2), 0)
-        sale.total = max(round(float(sale.total or 0) - returned_value, 2), 0)
-        if refund_amount > 0:
-            sale.paid = max(round(float(sale.paid or 0) - refund_amount, 2), 0)
+        new_subtotal = max(_money(sale.subtotal) - returned_subtotal, ZERO)
+        new_tax = max(_money(sale.tax) - returned_tax, ZERO)
+        new_total = max(_money(sale.total) - returned_value, ZERO)
+        sale.subtotal = float(new_subtotal)
+        sale.tax = float(new_tax)
+        sale.total = float(new_total)
+
+        new_paid = _money(sale.paid)
+        if refund_amount > ZERO:
+            new_paid = max(new_paid - refund_amount, ZERO)
+            sale.paid = float(new_paid)
             self.session.add(
                 Payment(
                     sale_id=sale.id,
                     customer_id=sale.customer_id,
-                    amount=-refund_amount,
+                    amount=float(-refund_amount),
                     method=PaymentMethod.CASH,
                     payment_date=ret.return_date,
                     reference=ret.return_number,
@@ -551,11 +834,14 @@ class ReturnService(ServiceBase):
                 )
             )
             CashRegisterService(self.session, self.current_user).record_cash_refund(
-                amount=refund_amount,
+                amount=float(refund_amount),
                 reference=ret.return_number,
                 description=f"Cash refund on return {ret.return_number}",
             )
-        sale.balance = max(round(float(sale.total or 0) - float(sale.paid or 0), 2), 0)
+
+        total_credits = prior_credits + store_credit
+        effective_paid = max(new_paid - total_credits, ZERO)
+        sale.balance = float(max(new_total - effective_paid, ZERO))
 
     def _update_sale_status(
         self,
@@ -564,6 +850,7 @@ class ReturnService(ServiceBase):
     ) -> None:
         # Return items are flushed by _restore_stock, so the repository's
         # returned_quantities already reflects the current return.
+        self.session.flush()
         quantities = self.repo.returned_quantities(sale.id)
         all_full = True
         for sale_item in sale.items:

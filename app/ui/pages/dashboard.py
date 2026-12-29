@@ -434,7 +434,7 @@ class DashboardPage(BasePage):
                     by_month[key] = {"revenue": 0.0, "profit": 0.0}
                 by_month[key]["revenue"] += row["revenue"]
                 by_month[key]["profit"] += row["profit"]
-            month_labels = [today.replace(month=m).strftime("%b") for m in range(1, today.month + 1)]
+            month_labels = [today.replace(month=m, day=1).strftime("%b") for m in range(1, today.month + 1)]
             m_revenue = [by_month.get(f"{today.year}-{m:02d}", {}).get("revenue", 0.0) for m in range(1, today.month + 1)]
             m_profit = [by_month.get(f"{today.year}-{m:02d}", {}).get("profit", 0.0) for m in range(1, today.month + 1)]
 
